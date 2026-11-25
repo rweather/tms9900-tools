@@ -43,8 +43,8 @@ tms9900_opcode_info_t const tms9900_opcodes[] = {
     {"CZC",     TMS_OP_CZC,     TMS_T_DUAL_S},
     {"XOR",     TMS_OP_XOR,     TMS_T_DUAL_S},
     {"XOP",     TMS_OP_XOP,     TMS_T_DUAL_S},
-    {"LDCR",    TMS_OP_LDCR     TMS_T_CS},
-    {"STCR",    TMS_OP_STCR     TMS_T_CS},
+    {"LDCR",    TMS_OP_LDCR,    TMS_T_CS},
+    {"STCR",    TMS_OP_STCR,    TMS_T_CS},
     {"MPY",     TMS_OP_MPY,     TMS_T_DUAL_S},
     {"DIV",     TMS_OP_DIV,     TMS_T_DUAL_S},
 
@@ -104,7 +104,7 @@ tms9900_opcode_info_t const tms9900_opcodes[] = {
     {"LREX",    TMS_OP_LREX,    TMS_T_NONE},
 
     /* Terminator for the array */
-    {0, 0, 0, 0}
+    {0, 0, 0}
 };
 
 uint16_t tms9900_extract_opcode(uint16_t insn)
@@ -127,7 +127,7 @@ const tms9900_opcode_info_t *tms9900_find_opcode(uint16_t insn)
     const tms9900_opcode_info_t *info;
     insn = tms9900_extract_opcode(insn);
     for (info = tms9900_opcodes; info->name != 0; ++info) {
-        if (info->opcode == opcode) {
+        if (info->opcode == insn ) {
             return info;
         }
     }
