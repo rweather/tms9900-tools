@@ -1,0 +1,29 @@
+
+.PHONY: all clean dump
+
+ASM990 = asm990
+LNK990 = lnk990
+SREC_CAT = srec_cat
+
+NAME = uemon
+TARGETS = $(NAME)_hi.bin $(NAME)_lo.bin
+DEPS = uebios.asm
+
+all: $(TARGETS)
+
+$(NAME)_hi.bin: $(NAME).bin
+	$(SREC_CAT) -o $@ -binary $< -binary -split 2 0
+
+$(NAME)_lo.bin: $(NAME).bin
+	$(SREC_CAT) -o $@ -binary $< -binary -split 2 1
+
+$(NAME).bin: $(NAME).asm $(DEPS)
+	$(ASM990) -l $(NAME).lst -o $(NAME).obj $(NAME).asm
+	$(LNK990) -a -o $(NAME)_tmp.obj $(NAME).obj
+	dd if=$(NAME)_tmp.obj of=$(NAME).bin bs=16 skip=1
+
+dump:
+	hexdump -C $(NAME).bin
+
+clean:
+	rm -f *.lst *.bin *.obj
