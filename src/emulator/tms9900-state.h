@@ -170,6 +170,12 @@ struct tms9900_state_s
     /** Number of regions that are currently active */
     unsigned num_regions;
 
+    /** Mask for all pending interrupt levels between 1 and 15 */
+    uint16_t pending_interrupts;
+
+    /** Skip pending interrupt checks during the next instruction */
+    uint8_t skip;
+
     /** Number of machine cycles that have elapsed since startup */
     uint64_t cycle_counter;
 };
@@ -287,6 +293,108 @@ tms9900_byte_t tms9900_read_byte
  */
 void tms9900_write_byte
     (tms9900_state_t *state, tms9900_word_t address, tms9900_byte_t value);
+
+/**
+ * @brief Reads the value of a workspace register.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] reg Register number between 0 and 15.
+ *
+ * @return The value of the register.
+ */
+tms9900_word_t tms9900_read_register(tms9900_state_t *state, unsigned reg);
+
+/**
+ * @brief Writes a value to a workspace register.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] reg Register number between 0 and 15.
+ * @param[in] value Value to write to the register.
+ */
+void tms9900_write_register
+    (tms9900_state_t *state, unsigned reg, tms9900_word_t value);
+
+/**
+ * @brief Reads the value of a workspace register as a byte.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] reg Register number between 0 and 15.
+ *
+ * @return The value of the high byte of the register.
+ */
+tms9900_byte_t tms9900_read_register_byte(tms9900_state_t *state, unsigned reg);
+
+/**
+ * @brief Writes a byte value to the high byte of a workspace register.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] reg Register number between 0 and 15.
+ * @param[in] value Value to write to the register.
+ */
+void tms9900_write_register_byte
+    (tms9900_state_t *state, unsigned reg, tms9900_byte_t value);
+
+/**
+ * @brief Switches to a new workspace.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] address of the worksapce to switch to.
+ * @param[in] interrupt_mask New interrupt mask to set in ST.
+ */
+void tms9900_switch_to_workspace
+    (tms9900_state_t *state, tms9900_word_t address, unsigned interrupt_mask);
+
+/**
+ * @brief Returns to the workspace that switched to us.
+ *
+ * @param[in,out] state The state of the machine.
+ */
+void tms9900_return_to_workspace(tms9900_state_t *state);
+
+/**
+ * @brief Resets the CPU using the vector at address 0000.
+ *
+ * @param[in,out] state The state of the machine.
+ */
+void tms9900_reset(tms9900_state_t *state);
+
+/**
+ * @brief Performs a "LOAD" on the CPU using the vector at address FFFC.
+ *
+ * @param[in,out] state The state of the machine.
+ */
+void tms9900_load(tms9900_state_t *state);
+
+/**
+ * @brief Raises an interrupt with the CPU.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] level Interrupt level between 1 and 15.
+ *
+ * The interrupt will persist until tms9900_release_interrupt() is called.
+ * If the interrupt mask allows the level, and there are no higher priority
+ * interrupts in progress, then this will cause the interrupt handler to
+ * be invoked.
+ */
+void tms9900_raise_interrupt(tms9900_state_t *state, unsigned level);
+
+/**
+ * @brief Releases an interrupt from the CPU.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] level Interrupt level between 1 and 15.
+ *
+ * This should be called when the program tells the I/O device that the
+ * interrupt has been serviced.
+ */
+void tms9900_release_interrupt(tms9900_state_t *state, unsigned level);
+
+/**
+ * @brief Handles any pending interrupts.
+ *
+ * @param[in,out] state The state of the machine.
+ */
+void tms9900_handle_interrupts(tms9900_state_t *state);
 
 #ifdef __cplusplus
 }

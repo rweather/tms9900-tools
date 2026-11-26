@@ -210,3 +210,109 @@ void tms9900_write_byte
         state->memory[(addr & 0xFFFEU) >> 1] = word;
     }
 }
+
+tms9900_word_t tms9900_read_register(tms9900_state_t *state, unsigned reg)
+{
+    if (reg < 16) {
+        return tms9900_read_word(state, state->WP + reg * 2);
+    } else {
+        return 0;
+    }
+}
+
+void tms9900_write_register
+    (tms9900_state_t *state, unsigned reg, tms9900_word_t value)
+{
+    if (reg < 16) {
+        tms9900_write_word(state, state->WP + reg * 2, value);
+    }
+}
+
+tms9900_byte_t tms9900_read_register_byte(tms9900_state_t *state, unsigned reg)
+{
+    if (reg < 16) {
+        return tms9900_read_byte(state, state->WP + reg * 2);
+    } else {
+        return 0;
+    }
+}
+
+void tms9900_write_register_byte
+    (tms9900_state_t *state, unsigned reg, tms9900_byte_t value)
+{
+    if (reg < 16) {
+        tms9900_write_byte(state, state->WP + reg * 2, value);
+    }
+}
+
+void tms9900_switch_to_workspace
+    (tms9900_state_t *state, tms9900_word_t address, unsigned interrupt_mask)
+{
+    tms9900_word_t old_WP = state->WP;
+    tms9900_word_t old_PC = state->PC;
+    tms9900_word_t old_ST = state->ST;
+    state->WP = tms9900_read_word(state, address);
+    state->PC = tms9900_read_word(state, address + 2);
+    state->ST = (state->ST & 0xFFF0U) | (interrupt_mask & 0x000FU);
+    tms9900_write_register(state, 13, old_WP);
+    tms9900_write_register(state, 14, old_PC);
+    tms9900_write_register(state, 15, old_ST);
+    state->skip = 0;
+    state->cycle_counter += 5;
+}
+
+void tms9900_return_to_workspace(tms9900_state_t *state)
+{
+    state->WP = tms9900_read_register(state, 13);
+    state->PC = tms9900_read_register(state, 14);
+    state->ST = tms9900_read_register(state, 15);
+}
+
+void tms9900_reset(tms9900_state_t *state)
+{
+    tms9900_switch_to_workspace(state, 0, 0);
+}
+
+void tms9900_load(tms9900_state_t *state)
+{
+    tms9900_switch_to_workspace(state, 0xFFFC, 0);
+}
+
+void tms9900_raise_interrupt(tms9900_state_t *state, unsigned level)
+{
+    if (level > 0 && level < 16) {
+        state->pending_interrupts |= 1U << level;
+    }
+}
+
+void tms9900_release_interrupt(tms9900_state_t *state, unsigned level)
+{
+    if (level > 0 && level < 16) {
+        state->pending_interrupts &= ~(1U << level);
+    }
+}
+
+void tms9900_handle_interrupts(tms9900_state_t *state)
+{
+    unsigned mask = state->WP & 0x000F;
+    unsigned level;
+
+    /* If the skip flag is set, then we have just executed a BLWP
+     * instruction and we need to wait one instruction time to
+     * let the destination code invoke "LIMI" if it needs to. */
+    if (state->skip) {
+        state->skip = 0;
+        return;
+    }
+
+    /* Is there a pending interrupt that is allowed by the interrupt mask? */
+    for (level = 1; level < 16; ++level) {
+        if (level <= mask) {
+            if ((state->pending_interrupts & (1U << level)) != 0) {
+                /* We have found a pending interrupt to be serviced */
+                tms9900_switch_to_workspace(state, level * 4, level - 1);
+                break;
+            }
+        }
+    }
+}
