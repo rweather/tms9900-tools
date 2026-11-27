@@ -170,11 +170,20 @@ struct tms9900_state_s
     /** Number of regions that are currently active */
     unsigned num_regions;
 
+    /** Number of wait states for memory accesses */
+    unsigned wait_states;
+
     /** Mask for all pending interrupt levels between 1 and 15 */
     uint16_t pending_interrupts;
 
     /** Skip pending interrupt checks during the next instruction */
     uint8_t skip;
+
+    /** Non-zero if the CPU is idle waiting for reset, load, or interrupt */
+    uint8_t idle;
+
+    /** Debug mode which forces instruction dissembly during execution */
+    uint8_t debug_mode;
 
     /** Number of machine cycles that have elapsed since startup */
     uint64_t cycle_counter;
@@ -352,6 +361,16 @@ void tms9900_switch_to_workspace
 void tms9900_return_to_workspace(tms9900_state_t *state);
 
 /**
+ * @brief Performs an extended operation.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] dest Destination of the XOP, 0 to 15.
+ * @param[in] src Source address to pass in the new workspace's R11.
+ */
+void tms9900_extended_operation
+    (tms9900_state_t *state, tms9900_word_t dest, tms9900_word_t src);
+
+/**
  * @brief Resets the CPU using the vector at address 0000.
  *
  * @param[in,out] state The state of the machine.
@@ -366,12 +385,12 @@ void tms9900_reset(tms9900_state_t *state);
 void tms9900_load(tms9900_state_t *state);
 
 /**
- * @brief Raises an interrupt with the CPU.
+ * @brief Raises an interrupt request with the CPU.
  *
  * @param[in,out] state The state of the machine.
  * @param[in] level Interrupt level between 1 and 15.
  *
- * The interrupt will persist until tms9900_release_interrupt() is called.
+ * The interrupt will persist until tms9900_lower_interrupt() is called.
  * If the interrupt mask allows the level, and there are no higher priority
  * interrupts in progress, then this will cause the interrupt handler to
  * be invoked.
@@ -379,7 +398,7 @@ void tms9900_load(tms9900_state_t *state);
 void tms9900_raise_interrupt(tms9900_state_t *state, unsigned level);
 
 /**
- * @brief Releases an interrupt from the CPU.
+ * @brief Lowers an interrupt request from the CPU.
  *
  * @param[in,out] state The state of the machine.
  * @param[in] level Interrupt level between 1 and 15.
@@ -387,7 +406,7 @@ void tms9900_raise_interrupt(tms9900_state_t *state, unsigned level);
  * This should be called when the program tells the I/O device that the
  * interrupt has been serviced.
  */
-void tms9900_release_interrupt(tms9900_state_t *state, unsigned level);
+void tms9900_lower_interrupt(tms9900_state_t *state, unsigned level);
 
 /**
  * @brief Handles any pending interrupts.
@@ -395,6 +414,13 @@ void tms9900_release_interrupt(tms9900_state_t *state, unsigned level);
  * @param[in,out] state The state of the machine.
  */
 void tms9900_handle_interrupts(tms9900_state_t *state);
+
+/**
+ * @brief Executes a single instruction.
+ *
+ * @param[in,out] state The state of the machine.
+ */
+void tms9900_exec_one(tms9900_state_t *state);
 
 #ifdef __cplusplus
 }
