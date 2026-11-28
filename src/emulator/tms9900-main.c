@@ -20,10 +20,343 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#define _GNU_SOURCE
 #include "tms9900-state.h"
 #include <stdio.h>
+#include <string.h>
+#include <getopt.h>
+#include <time.h>
+#include <poll.h>
+#include <termios.h>
+#include <unistd.h>
+
+/* MUX 0 MMIO ADDRESSES */
+#define M0STAT  0xF000      /* THRE onto Bus[8], DR onto Bus[9] */
+#define M0RERD  0xF002      /* Clear DR, connect Reveiver Reg. to Bus[15:8] */
+#define M0THLO  0xF004      /* Load Bus[15:8] into Transmit Holding Reg. */
+#define M0RSET  0xF006      /* Reset interrupt flip flop */
+/* MUX 1 MMIO ADDRESSES */
+#define M1STAT  0xF008      /* THRE onto Bus[8], DR onto Bus[9] */
+#define M1RERD  0xF00A      /* Clear DR, connect Reveiver Reg. to Bus[15:8] */
+#define M1THLO  0xF00C      /* Load Bus[15:8] into Transmit Holding Reg. */
+#define M1RSET  0xF00E      /* Reset interrupt flip flop */
+/* TIMER MMIO ADDRESS */
+#define TIRSET  0xF010      /* Reset Timer Interrupt Flip Flop */
+/* PARALLEL PORT MMIO ADDRESSES */
+#define PRBUSY  0xF012      /* Puts the printer busy signal onto Bus[8] */
+#define PPRFED  0xF014      /* Feed paper through the printer */
+#define PRSTRB  0xF016      /* Load Data Bus[15:8] into buffer to print */
+
+/* Interrupt levels */
+#define MX0INTL 3           /* MUX 0 UART */
+#define MX1INTL 4           /* MUX 1 UART */
+#define TIMINTL 5           /* Timer interrupt */
+
+#define MAX_BUF 32
+
+typedef struct
+{
+    int active;
+    uint8_t rxbuf[MAX_BUF];
+    size_t rxlen;
+
+} terminal_t;
+
+static tms9900_state_t tms;
+
+static terminal_t uart0 = {
+    .active = 1
+};
+static terminal_t uart1 = {
+    .active = 0
+};
+
+static tms9900_word_t io_read_word
+    (tms9900_state_t *state, const tms9900_region_t *region,
+     tms9900_address_t address);
+static void io_write_word
+    (tms9900_state_t *state, const tms9900_region_t *region,
+     tms9900_address_t address, tms9900_word_t value);
+static void switch_terminals(void);
+
+static tms9900_region_t const io_region = {
+    .start = 0xF000,
+    .size  = 0x0FFC,
+    .read_word = io_read_word,
+    .write_word = io_write_word
+};
+
+static void usage(const char *progname)
+{
+    fprintf(stderr, "Usage: %s [-fqv] boot-rom.bin [cartridge-rom.bin]\n", progname);
+}
 
 int main(int argc, char *argv[])
 {
+    int opt;
+    int fast_mode = 0;
+    int quiet = 0;
+    int verbose = 0;
+    int running;
+    uint64_t elapsed_ns;
+    uint64_t checkpoint_counter;
+    uint64_t next_timer_interrupt;
+    struct timespec checkpoint_time;
+    struct timespec sleep_to_time;
+    struct timespec now_time;
+    struct pollfd fds[1] = {
+        { .fd = 0, .events = POLLIN, .revents = 0 }
+    };
+    struct termios old_termios;
+    struct termios new_termios;
+
+    /* Parse the command-line options */
+    while ((opt = getopt(argc, argv, "fqv")) >= 0) {
+        if (opt == 'f') {
+            fast_mode = 1;
+        } else if (opt == 'q') {
+            quiet = 1;
+        } else if (opt == 'v') {
+            verbose = 1;
+        } else {
+            usage(argv[0]);
+            return 1;
+        }
+    }
+    if (optind >= argc) {
+        usage(argv[0]);
+        return 1;
+    }
+
+    /*
+     * Initialize the machine and set up the memory regions as though we are
+     * running on the Usagi Electric Homebrew TMS9900 Mini Computer.
+     *
+     * 0x0000 to 0x0FFF     2K words of boot ROM
+     * 0x1000 to 0x3FFF     6K words of main SRAM
+     * 0x4000 to 0x6FFF     6K words of expansion SRAM
+     * 0x7000 to 0xCFFF     Unassigned
+     * 0xD000 to 0xEFFF     4K words of cartridge ROM
+     * 0xF000 to 0xFFFB     MMIO space
+     * 0xFFFC to 0xFFFF     LOAD signal vector
+     */
+    tms9900_init(&tms);
+    if (verbose) {
+        tms.debug_mode = 1;
+    }
+    if (!tms9900_load_rom(&tms, 0, argv[optind])) {
+        return 1;
+    }
+    tms9900_add_ram(&tms, 0x1000, 12 * 1024 * 2);
+    if ((optind + 1) < argc) {
+        /* Also load the cartridge ROM */
+        if (!tms9900_load_rom(&tms, 0xD000, argv[optind + 1])) {
+            return 1;
+        }
+    }
+    tms9900_add_region(&tms, &io_region);
+
+    /* Switch the tty to raw mode */
+    if (tcgetattr(0, &old_termios) < 0) {
+        perror("tcgetattr");
+        return 1;
+    }
+    new_termios = old_termios;
+    cfmakeraw(&new_termios);
+    if (tcsetattr(0, TCSANOW, &new_termios) < 0) {
+        perror("tcsetattr");
+        return 1;
+    }
+
+    /* Reset the machine and start running instructions */
+    if (!quiet) {
+        printf("TMS9900 emulator running, CTRL-Q to quit, CTRL-T to switch terminals.\r\n\r\n");
+    }
+    tms9900_reset(&tms);
+    running = 1;
+    checkpoint_counter = tms.cycle_counter;
+    next_timer_interrupt = checkpoint_counter + 47619;
+    clock_gettime(CLOCK_MONOTONIC, &checkpoint_time);
+    while (running) {
+        /* Execute a single instruction */
+        tms9900_exec_one(&tms);
+
+        /* Suppress IDLE mode, as it isn't useful in this emulator */
+        tms.idle = 0;
+
+        /* Raise the timer interrupt at a frequency of 63Hz.
+         * 3000000 / 63 = 47619.0476 */
+        if (checkpoint_counter >= next_timer_interrupt) {
+            next_timer_interrupt += 47619;
+            tms9900_raise_interrupt(&tms, MX1INTL);
+        }
+
+        /* Simulate the actual speed of the computer (3MHz) */
+        if (!fast_mode) {
+            elapsed_ns = (tms.cycle_counter - checkpoint_counter) * 333.333;
+            sleep_to_time = checkpoint_time;
+            sleep_to_time.tv_nsec += elapsed_ns % 1000000000;
+            sleep_to_time.tv_sec += elapsed_ns / 1000000000;
+            while (sleep_to_time.tv_nsec >= 1000000000) {
+                sleep_to_time.tv_nsec -= 1000000000;
+                ++(sleep_to_time.tv_sec);
+            }
+            clock_gettime(CLOCK_MONOTONIC, &now_time);
+            if (now_time.tv_sec > sleep_to_time.tv_sec ||
+                    (now_time.tv_sec == sleep_to_time.tv_sec &&
+                     now_time.tv_nsec >= sleep_to_time.tv_nsec)) {
+                /* Deadline has already passed, so resynchronise on "now" */
+                checkpoint_counter = tms.cycle_counter;
+                checkpoint_time = now_time;
+            } else {
+                /* Poll for input while waiting to catch up */
+                struct timespec delta_time;
+                if (sleep_to_time.tv_sec < now_time.tv_sec) {
+                    delta_time.tv_sec = 0;
+                    delta_time.tv_nsec = 0;
+                } else if (sleep_to_time.tv_sec == now_time.tv_sec) {
+                    delta_time.tv_sec = 0;
+                    delta_time.tv_nsec =
+                        sleep_to_time.tv_nsec - now_time.tv_nsec;
+                } else {
+                    delta_time.tv_sec =
+                        sleep_to_time.tv_sec - now_time.tv_sec - 1;
+                    delta_time.tv_nsec =
+                        1000000000 - now_time.tv_sec + sleep_to_time.tv_nsec;
+                }
+                fds[0].revents = 0;
+                if (ppoll(fds, 1, &delta_time, NULL) > 0) {
+                    int ch = fgetc(stdin);
+                    if (ch == 0x11) {
+                        /* CTRL-Q quits the emulator */
+                        running = 0;
+                    } else if (ch == 0x14) {
+                        /* CTRL-T switches to the other UART */
+                        switch_terminals();
+                    } else if (ch >= 0) {
+                        /* Stuff the character into the active UART's buffer */
+                        if (uart0.active && uart0.rxlen < MAX_BUF) {
+                            uart0.rxbuf[(uart0.rxlen)++] = (uint8_t)ch;
+                            tms9900_raise_interrupt(&tms, MX0INTL);
+                        } else if (uart1.active && uart1.rxlen < MAX_BUF) {
+                            uart1.rxbuf[(uart1.rxlen)++] = (uint8_t)ch;
+                            tms9900_raise_interrupt(&tms, MX1INTL);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /* Restore the tty settings */
+    tcsetattr(0, TCSANOW, &old_termios);
+
+    /* Done */
     return 0;
+}
+
+static tms9900_word_t io_read_word
+    (tms9900_state_t *state, const tms9900_region_t *region,
+     tms9900_address_t address)
+{
+    (void)region;
+    switch (address) {
+    case M0STAT:
+        /* Status of the MUX 0 UART */
+        if (uart0.rxlen) {
+            return 0x0300;  /* RX and TX both ready */
+        } else {
+            return 0x0100;  /* TX ready only */
+        }
+        break;
+
+    case M0RERD:
+        /* Get the incoming MUX 0 UART byte and clear the RX interrupt */
+        if (uart0.rxlen) {
+            tms9900_word_t ch = ((tms9900_word_t)(uart0.rxbuf[0]));
+            --(uart0.rxlen);
+            memmove(uart0.rxbuf, uart0.rxbuf + 1, uart0.rxlen);
+            if (uart0.rxlen) {
+                /* There are still bytes available, so keep the interrupt up */
+                tms9900_raise_interrupt(state, MX0INTL);
+            } else {
+                tms9900_lower_interrupt(state, MX0INTL);
+            }
+            return ch;
+        } else {
+            tms9900_lower_interrupt(state, MX0INTL);
+        }
+        break;
+
+    case M1STAT:
+        /* Status of the MUX 1 UART */
+        if (uart1.rxlen) {
+            return 0x0300;  /* RX and TX both ready */
+        } else {
+            return 0x0100;  /* TX ready only */
+        }
+        break;
+
+    case M1RERD:
+        /* Get the incoming MUX 1 UART byte and clear the RX interrupt */
+        tms9900_lower_interrupt(state, MX1INTL);
+        if (uart1.rxlen) {
+            tms9900_word_t ch = ((tms9900_word_t)(uart1.rxbuf[0]));
+            --(uart1.rxlen);
+            memmove(uart1.rxbuf, uart1.rxbuf + 1, uart1.rxlen);
+            if (uart1.rxlen) {
+                /* There are still bytes available, so keep the interrupt up */
+                tms9900_raise_interrupt(state, MX1INTL);
+            } else {
+                tms9900_lower_interrupt(state, MX1INTL);
+            }
+            return ch;
+        }
+        break;
+    }
+    return 0;
+}
+
+static void io_write_word
+    (tms9900_state_t *state, const tms9900_region_t *region,
+     tms9900_address_t address, tms9900_word_t value)
+{
+    (void)region;
+    switch (address) {
+    case M0THLO:
+        /* Transmit on the MUX 0 UART if it is the active terminal */
+        if (uart0.active) {
+            putc((value >> 8) & 0xFF, stdout);
+            fflush(stdout);
+        }
+        break;
+
+    case M1THLO:
+        /* Transmit on the MUX 1 UART if it is the active terminal */
+        if (uart1.active) {
+            putc((value >> 8) & 0xFF, stdout);
+            fflush(stdout);
+        }
+        break;
+
+    case TIRSET:
+        /* Reset the timer interrupt */
+        tms9900_lower_interrupt(state, TIMINTL);
+        break;
+    }
+}
+
+static void switch_terminals(void)
+{
+    if (uart0.active) {
+        printf("Switched to MUX 1 UART\r\n");
+        fflush(stdout);
+        uart0.active = 0;
+        uart1.active = 1;
+    } else {
+        printf("Switched to MUX 0 UART\r\n");
+        fflush(stdout);
+        uart0.active = 1;
+        uart1.active = 0;
+    }
 }

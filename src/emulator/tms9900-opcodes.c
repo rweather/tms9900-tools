@@ -216,7 +216,7 @@ unsigned tms9900_disassemble
     case TMS_T_DUAL_SD:
         /* Source and destination both have addressing modes */
         tms9900_format_src(src, sizeof(src), words, &num);
-        tms9900_format_dst(src, sizeof(dst), words, &num);
+        tms9900_format_dst(dst, sizeof(dst), words, &num);
         snprintf(buf, size, "%04X: %-4s %s,%s", address, name, src, dst);
         break;
 

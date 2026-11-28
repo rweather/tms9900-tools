@@ -35,6 +35,7 @@ int tms9900_load_rom
     FILE *file;
     size_t len;
     uint8_t buffer[BUFSIZ];
+    tms9900_address_t posn;
     tms9900_region_t region = {
         .start = address,
         .size = 0,
@@ -55,6 +56,13 @@ int tms9900_load_rom
         region.size += len;
     }
     fclose(file);
+    for (posn = region.start; posn < (region.start + region.size); posn += 2) {
+        /* Convert from big-endian byte order into host byte order */
+        tms9900_word_t high, low;
+        high = ((uint8_t *)(state->memory))[posn];
+        low = ((uint8_t *)(state->memory))[posn + 1];
+        state->memory[posn / 2] = (high << 8) | low;
+    }
     if (!tms9900_add_region(state, &region)) {
         fprintf(stderr, "%s: Too many memory regions to map the ROM\n", filename);
         return 0;
@@ -252,7 +260,7 @@ void tms9900_switch_to_workspace
     tms9900_word_t old_PC = state->PC;
     tms9900_word_t old_ST = state->ST;
     state->WP = tms9900_read_word(state, address);
-    state->PC = tms9900_read_word(state, address + 2);
+    state->PC = tms9900_read_word(state, address + 2) & 0xFFFE;
     state->ST = (state->ST & 0xFFF0U) | (interrupt_mask & 0x000FU);
     tms9900_write_register(state, 13, old_WP);
     tms9900_write_register(state, 14, old_PC);
@@ -263,9 +271,9 @@ void tms9900_switch_to_workspace
 
 void tms9900_return_to_workspace(tms9900_state_t *state)
 {
-    state->WP = tms9900_read_register(state, 13);
-    state->PC = tms9900_read_register(state, 14);
     state->ST = tms9900_read_register(state, 15);
+    state->PC = tms9900_read_register(state, 14) & 0xFFFE;
+    state->WP = tms9900_read_register(state, 13);
 }
 
 void tms9900_extended_operation
@@ -276,7 +284,7 @@ void tms9900_extended_operation
     tms9900_word_t old_PC = state->PC;
     tms9900_word_t old_ST = state->ST;
     state->WP = tms9900_read_word(state, address);
-    state->PC = tms9900_read_word(state, address + 2);
+    state->PC = tms9900_read_word(state, address + 2) & 0xFFFE;
     state->ST = state->ST | TMS_ST6;
     tms9900_write_register(state, 11, src);
     tms9900_write_register(state, 13, old_WP);

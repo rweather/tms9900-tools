@@ -29,3 +29,6 @@ tms9900-state.o: tms9900-state.c tms9900-opcodes.h tms9900-state.h
 
 clean:
 	rm -f $(TARGET) $(OBJECTS)
+
+run:
+	./$(TARGET) ../uemon/uemon.bin

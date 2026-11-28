@@ -68,7 +68,7 @@ static void tms9900_jump(tms9900_state_t *state, tms9900_word_t insn, int cond)
 {
     if (cond) {
         CYCLE(10, 1);
-        state->PC += (int16_t)(int8_t)(insn & 0xFF);
+        state->PC += ((int16_t)(int8_t)(insn & 0xFF)) * 2;
     } else {
         CYCLE(8, 1);
     }
@@ -156,7 +156,7 @@ static tms9900_word_t tms9900_get_src_address
 
     case TMS_TS_INDEXED:
         arg = tms9900_read_word(state, state->PC);
-        ++(state->PC);
+        state->PC += 2;
         if (reg == 0) {
             CYCLE(8, 1);
             return arg;
@@ -385,28 +385,28 @@ static void tms9900_exec_instruction
         for (reg = 0; reg < 8; ++reg) {
             printf(" R%02d=%04X", reg, tms9900_read_register(state, reg));
         }
-        printf("\n     ");
+        printf("\r\n     ");
         for (reg = 8; reg < 16; ++reg) {
             printf(" R%02d=%04X", reg, tms9900_read_register(state, reg));
         }
-        printf("\n");
+        printf("\r\n");
         words[0] = insn;
         if (nested) {
             /* Nested instructions inside "X" pick up operands from the
              * original PC location of the "X" instruction. */
             words[1] = tms9900_read_word(state, state->PC);
-            words[2] = tms9900_read_word(state, state->PC + 1);
-        } else {
-            words[1] = tms9900_read_word(state, state->PC + 1);
             words[2] = tms9900_read_word(state, state->PC + 2);
+        } else {
+            words[1] = tms9900_read_word(state, state->PC + 2);
+            words[2] = tms9900_read_word(state, state->PC + 4);
         }
         tms9900_disassemble(buffer, sizeof(buffer), address, words);
-        printf("%-30sWP=%04X ST=%04X\n", buffer, state->WP, state->ST);
+        printf("%-34sWP=%04X  ST=%04X\r\n", buffer, state->WP, state->ST);
     }
 
     /* Advance the PC past the instruction word */
     if (!nested) {
-        ++(state->PC);
+        state->PC += 2;
     }
 
     /* Dispatch the instruction based on its opcode */
@@ -765,7 +765,7 @@ static void tms9900_exec_instruction
     case TMS_OP_B:
         /* Branch to a destination */
         CYCLE(8, 2);
-        state->PC = tms9900_get_src_address(state, insn, 0);
+        state->PC = tms9900_get_src_address(state, insn, 0) & 0xFFFE;
         break;
 
     case TMS_OP_X:
@@ -841,7 +841,7 @@ static void tms9900_exec_instruction
         CYCLE(12, 3);
         src_addr = tms9900_get_src_address(state, insn, 0);
         tms9900_write_register(state, 11, state->PC);
-        state->PC = src_addr;
+        state->PC = src_addr & 0xFFFE;
         break;
 
     case TMS_OP_SWPB:
@@ -878,7 +878,8 @@ static void tms9900_exec_instruction
     case TMS_OP_LI:
         /* Load immediate into a register */
         CYCLE(12, 3);
-        src_value = tms9900_read_word(state, (state->PC)++);
+        src_value = tms9900_read_word(state, state->PC);
+        state->PC += 2;
         tms9900_write_register(state, insn & TMS_F_W, src_value);
         SET_ST012(src_value);
         break;
@@ -888,7 +889,8 @@ static void tms9900_exec_instruction
         CYCLE(14, 4);
         dest_addr = tms9900_get_src_address(state, insn & TMS_F_W, 0);
         dest_value = tms9900_read_word(state, dest_addr);
-        src_value = tms9900_read_word(state, (state->PC)++);
+        src_value = tms9900_read_word(state, state->PC);
+        state->PC += 2;
         dest_value = tms9900_add_words(state, dest_value, src_value);
         D_WRITE();
         break;
@@ -898,7 +900,8 @@ static void tms9900_exec_instruction
         CYCLE(14, 4);
         dest_addr = tms9900_get_src_address(state, insn & TMS_F_W, 0);
         dest_value = tms9900_read_word(state, dest_addr);
-        dest_value &= tms9900_read_word(state, (state->PC)++);
+        dest_value &= tms9900_read_word(state, state->PC);
+        state->PC += 2;
         D_WRITE();
         SET_ST012(dest_value);
         break;
@@ -908,7 +911,8 @@ static void tms9900_exec_instruction
         CYCLE(14, 4);
         dest_addr = tms9900_get_src_address(state, insn & TMS_F_W, 0);
         dest_value = tms9900_read_word(state, dest_addr);
-        dest_value |= tms9900_read_word(state, (state->PC)++);
+        dest_value |= tms9900_read_word(state, state->PC);
+        state->PC += 2;
         D_WRITE();
         SET_ST012(dest_value);
         break;
@@ -918,7 +922,8 @@ static void tms9900_exec_instruction
         CYCLE(14, 3);
         src_addr = tms9900_get_src_address(state, insn & TMS_F_W, 0);
         src_value = tms9900_read_word(state, src_addr);
-        dest_value = tms9900_read_word(state, (state->PC)++);
+        dest_value = tms9900_read_word(state, state->PC);
+        state->PC += 2;
         SET_ST012(src_value - dest_value);
         break;
 
@@ -939,13 +944,15 @@ static void tms9900_exec_instruction
     case TMS_OP_LWPI:
         /* Load workspace pointer immediate */
         CYCLE(10, 2);
-        state->WP = tms9900_read_word(state, (state->PC)++);
+        state->WP = tms9900_read_word(state, state->PC);
+        state->PC += 2;
         break;
 
     case TMS_OP_LIMI:
         /* Load immediate of the interrupt mask */
         CYCLE(16, 2);
-        src_value = tms9900_read_word(state, (state->PC)++);
+        src_value = tms9900_read_word(state, state->PC);
+        state->PC += 2;
         state->ST &= 0xFFF0;
         state->ST |= src_value & 0x000F;
         break;
