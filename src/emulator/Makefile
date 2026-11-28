@@ -1,5 +1,5 @@
 
-.PHONY: all clean run
+.PHONY: all clean run runv
 
 CFLAGS = -Wall -Wextra -g
 
@@ -32,3 +32,6 @@ clean:
 
 run:
 	./$(TARGET) ../uemon/uemon.bin
+
+runv:
+	./$(TARGET) -v ../uemon/uemon.bin

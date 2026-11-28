@@ -88,22 +88,32 @@ static tms9900_region_t const io_region = {
 
 static void usage(const char *progname)
 {
-    fprintf(stderr, "Usage: %s [-fqv] boot-rom.bin [cartridge-rom.bin]\n", progname);
+    fprintf(stderr, "Usage: %s [-qv] boot-rom.bin [cartridge-rom.bin]\n", progname);
+}
+
+/* Update the deadline for the system timer tick */
+static void update_timer(struct timespec *timer)
+{
+    timer->tv_nsec += 15873015; /* 63Hz */
+    if (timer->tv_nsec >= 1000000000) {
+        ++(timer->tv_sec);
+        timer->tv_nsec -= 1000000000;
+    }
 }
 
 int main(int argc, char *argv[])
 {
     int opt;
-    int fast_mode = 0;
     int quiet = 0;
     int verbose = 0;
     int running;
     uint64_t elapsed_ns;
     uint64_t checkpoint_counter;
-    uint64_t next_timer_interrupt;
     struct timespec checkpoint_time;
     struct timespec sleep_to_time;
+    struct timespec next_timer_interrupt;
     struct timespec now_time;
+    struct timespec next_timeout;
     struct pollfd fds[1] = {
         { .fd = 0, .events = POLLIN, .revents = 0 }
     };
@@ -111,10 +121,8 @@ int main(int argc, char *argv[])
     struct termios new_termios;
 
     /* Parse the command-line options */
-    while ((opt = getopt(argc, argv, "fqv")) >= 0) {
-        if (opt == 'f') {
-            fast_mode = 1;
-        } else if (opt == 'q') {
+    while ((opt = getopt(argc, argv, "qv")) >= 0) {
+        if (opt == 'q') {
             quiet = 1;
         } else if (opt == 'v') {
             verbose = 1;
@@ -175,8 +183,9 @@ int main(int argc, char *argv[])
     tms9900_reset(&tms);
     running = 1;
     checkpoint_counter = tms.cycle_counter;
-    next_timer_interrupt = checkpoint_counter + 47619;
     clock_gettime(CLOCK_MONOTONIC, &checkpoint_time);
+    next_timer_interrupt = checkpoint_time;
+    update_timer(&next_timer_interrupt);
     while (running) {
         /* Execute a single instruction */
         tms9900_exec_one(&tms);
@@ -184,64 +193,76 @@ int main(int argc, char *argv[])
         /* Suppress IDLE mode, as it isn't useful in this emulator */
         tms.idle = 0;
 
-        /* Raise the timer interrupt at a frequency of 63Hz.
-         * 3000000 / 63 = 47619.0476 */
-        if (checkpoint_counter >= next_timer_interrupt) {
-            next_timer_interrupt += 47619;
-            tms9900_raise_interrupt(&tms, MX1INTL);
-        }
-
         /* Simulate the actual speed of the computer (3MHz) */
-        if (!fast_mode) {
-            elapsed_ns = (tms.cycle_counter - checkpoint_counter) * 333.333;
-            sleep_to_time = checkpoint_time;
-            sleep_to_time.tv_nsec += elapsed_ns % 1000000000;
-            sleep_to_time.tv_sec += elapsed_ns / 1000000000;
-            while (sleep_to_time.tv_nsec >= 1000000000) {
-                sleep_to_time.tv_nsec -= 1000000000;
-                ++(sleep_to_time.tv_sec);
-            }
-            clock_gettime(CLOCK_MONOTONIC, &now_time);
-            if (now_time.tv_sec > sleep_to_time.tv_sec ||
-                    (now_time.tv_sec == sleep_to_time.tv_sec &&
-                     now_time.tv_nsec >= sleep_to_time.tv_nsec)) {
-                /* Deadline has already passed, so resynchronise on "now" */
-                checkpoint_counter = tms.cycle_counter;
-                checkpoint_time = now_time;
+        elapsed_ns = (tms.cycle_counter - checkpoint_counter) * 333.333;
+        sleep_to_time = checkpoint_time;
+        sleep_to_time.tv_nsec += elapsed_ns % 1000000000;
+        sleep_to_time.tv_sec += elapsed_ns / 1000000000;
+        while (sleep_to_time.tv_nsec >= 1000000000) {
+            sleep_to_time.tv_nsec -= 1000000000;
+            ++(sleep_to_time.tv_sec);
+        }
+        clock_gettime(CLOCK_MONOTONIC, &now_time);
+        if (next_timer_interrupt.tv_sec < now_time.tv_sec ||
+                (next_timer_interrupt.tv_sec == now_time.tv_sec &&
+                 next_timer_interrupt.tv_nsec <= now_time.tv_nsec)) {
+            /* Raise the timer interrupt flag */
+            tms9900_raise_interrupt(&tms, TIMINTL);
+
+            /* Change the sleep-to time to now to service the interrupt */
+            next_timeout = now_time;
+
+            /* Update the time when the timer interrupt will next fire off */
+            update_timer(&next_timer_interrupt);
+        } else {
+            /* Is the next timer interrupt sooner than the sleep-to time? */
+            if (next_timer_interrupt.tv_sec < sleep_to_time.tv_sec ||
+                    (next_timer_interrupt.tv_sec == sleep_to_time.tv_sec &&
+                     next_timer_interrupt.tv_nsec < sleep_to_time.tv_nsec)) {
+                next_timeout = next_timer_interrupt;
             } else {
-                /* Poll for input while waiting to catch up */
-                struct timespec delta_time;
-                if (sleep_to_time.tv_sec < now_time.tv_sec) {
-                    delta_time.tv_sec = 0;
-                    delta_time.tv_nsec = 0;
-                } else if (sleep_to_time.tv_sec == now_time.tv_sec) {
-                    delta_time.tv_sec = 0;
-                    delta_time.tv_nsec =
-                        sleep_to_time.tv_nsec - now_time.tv_nsec;
-                } else {
-                    delta_time.tv_sec =
-                        sleep_to_time.tv_sec - now_time.tv_sec - 1;
-                    delta_time.tv_nsec =
-                        1000000000 - now_time.tv_sec + sleep_to_time.tv_nsec;
-                }
-                fds[0].revents = 0;
-                if (ppoll(fds, 1, &delta_time, NULL) > 0) {
-                    int ch = fgetc(stdin);
-                    if (ch == 0x11) {
-                        /* CTRL-Q quits the emulator */
-                        running = 0;
-                    } else if (ch == 0x14) {
-                        /* CTRL-T switches to the other UART */
-                        switch_terminals();
-                    } else if (ch >= 0) {
-                        /* Stuff the character into the active UART's buffer */
-                        if (uart0.active && uart0.rxlen < MAX_BUF) {
-                            uart0.rxbuf[(uart0.rxlen)++] = (uint8_t)ch;
-                            tms9900_raise_interrupt(&tms, MX0INTL);
-                        } else if (uart1.active && uart1.rxlen < MAX_BUF) {
-                            uart1.rxbuf[(uart1.rxlen)++] = (uint8_t)ch;
-                            tms9900_raise_interrupt(&tms, MX1INTL);
-                        }
+                next_timeout = sleep_to_time;
+            }
+        }
+        if (now_time.tv_sec > next_timeout.tv_sec ||
+                (now_time.tv_sec == next_timeout.tv_sec &&
+                 now_time.tv_nsec >= next_timeout.tv_nsec)) {
+            /* Deadline has already passed, so resynchronise on "now" */
+            checkpoint_counter = tms.cycle_counter;
+            checkpoint_time = now_time;
+        } else {
+            /* Poll for input while waiting to catch up */
+            struct timespec delta_time;
+            if (next_timeout.tv_sec < now_time.tv_sec) {
+                delta_time.tv_sec = 0;
+                delta_time.tv_nsec = 0;
+            } else if (next_timeout.tv_sec == now_time.tv_sec) {
+                delta_time.tv_sec = 0;
+                delta_time.tv_nsec =
+                    next_timeout.tv_nsec - now_time.tv_nsec;
+            } else {
+                delta_time.tv_sec =
+                    next_timeout.tv_sec - now_time.tv_sec - 1;
+                delta_time.tv_nsec =
+                    1000000000 - now_time.tv_sec + next_timeout.tv_nsec;
+            }
+            fds[0].revents = 0;
+            if (ppoll(fds, 1, &delta_time, NULL) > 0) {
+                int ch = fgetc(stdin);
+                if (ch == 0x11) {
+                    /* CTRL-Q quits the emulator */
+                    running = 0;
+                } else if (ch == 0x14) {
+                    /* CTRL-T switches to the other UART */
+                    switch_terminals();
+                } else if (ch >= 0) {
+                    /* Stuff the character into the active UART's buffer */
+                    if (uart0.active && uart0.rxlen < MAX_BUF) {
+                        uart0.rxbuf[(uart0.rxlen)++] = (uint8_t)ch;
+                        tms9900_raise_interrupt(&tms, MX0INTL);
+                    } else if (uart1.active && uart1.rxlen < MAX_BUF) {
+                        uart1.rxbuf[(uart1.rxlen)++] = (uint8_t)ch;
+                        tms9900_raise_interrupt(&tms, MX1INTL);
                     }
                 }
             }
@@ -273,7 +294,7 @@ static tms9900_word_t io_read_word
     case M0RERD:
         /* Get the incoming MUX 0 UART byte and clear the RX interrupt */
         if (uart0.rxlen) {
-            tms9900_word_t ch = ((tms9900_word_t)(uart0.rxbuf[0]));
+            tms9900_word_t ch = ((tms9900_word_t)(uart0.rxbuf[0])) << 8;
             --(uart0.rxlen);
             memmove(uart0.rxbuf, uart0.rxbuf + 1, uart0.rxlen);
             if (uart0.rxlen) {
@@ -301,7 +322,7 @@ static tms9900_word_t io_read_word
         /* Get the incoming MUX 1 UART byte and clear the RX interrupt */
         tms9900_lower_interrupt(state, MX1INTL);
         if (uart1.rxlen) {
-            tms9900_word_t ch = ((tms9900_word_t)(uart1.rxbuf[0]));
+            tms9900_word_t ch = ((tms9900_word_t)(uart1.rxbuf[0])) << 8;
             --(uart1.rxlen);
             memmove(uart1.rxbuf, uart1.rxbuf + 1, uart1.rxlen);
             if (uart1.rxlen) {

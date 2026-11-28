@@ -7,7 +7,7 @@ facilities like the UART's, timer interrupt, printer, and so on.
 API entry points starting at address $0080 allow user programs to
 access these facilities.
 
-            RORG >1200
+            RORG >1300
     STROUT  EQU >0082
     ENDTASK EQU >008A
     EXAMPLE LI R2, STRING       ; Load the address of STRING into R2

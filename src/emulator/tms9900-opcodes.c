@@ -178,7 +178,7 @@ static void tms9900_format_dst
         break;
 
     case TMS_TD_INDEXED:
-        if ((words[0] & TMS_F_S) == 0) {
+        if ((words[0] & TMS_F_D) == 0) {
             snprintf(buf, size, "@>%04X", words[1]);
         } else {
             snprintf(buf, size, "@>%04X(R%u)",

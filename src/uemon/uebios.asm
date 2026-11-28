@@ -4,23 +4,23 @@
 *
 ********************************************************************************
 *         Allocate space in RAM for interrupts and control structures
-*                     Total: 512 bytes of reserved RAM
+*                     Total: 768 bytes of reserved RAM
 ********************************************************************************
 *
         RORG >1000      ; RAM start
 RSTWP   BSS 32          ; Set aside 32 bytes/16 words for primary workspace
-LV1WP   BSS 32          ; Next 32 bytes for level 1 interrupt workspace
-TAPWP   BSS 32          ; Next 32 bytes for tape drive interrupt workspace
 MX0WP   BSS 32          ; Next 32 bytes for MUX 0 interrupt workspace
 MX1WP   BSS 32          ; Next 32 bytes for MUX 1 interrupt workspace
 TIMWP   BSS 32          ; Next 32 bytes for TIMER based interrupt workspace
-LV6WP   BSS 32          ; Next 32 bytes for level 6 interrupt workspace
-LV7WP   BSS 32          ; Next 32 bytes for level 7 interrupt workspace
-TASK0   BSS 128         ; Workspace, control words, and stack for task 0.
-TASK1   BSS 128         ; Workspace, control words, and stack for task 1.
-TASKSZ  EQU 128         ; Size of a task structure.
+UNUSWP  BSS 32          ; Next 32 bytes for unused interrupts
+SPARWP  BSS 96          ; Spare space for other interrupts or program storage
+TASK0   BSS 256         ; Workspace, control words, and stack for task 0.
+TASK1   BSS 256         ; Workspace, control words, and stack for task 1.
+TASKSZ  EQU 128         ; Size of a task structure, excluding the line buffer.
 *
-* User RAM starts at address 1200 (hex).
+* Start of user RAM.
+*
+URAM    EQU >1300
 *
 ********************************************************************************
 *                   Define the memory mapped I/O addresses
@@ -63,50 +63,71 @@ TUSER1  EQU 42          ; Task-specific user storage for high-level programs.
 TUSER2  EQU 44          ; Task-specific user storage for high-level programs.
 *
 ********************************************************************************
-*            Define the Workspaces and PC for the Interrupt Levels             *
+*           Define the workspaces and PC's for the interrupt levels
 ********************************************************************************
 *
         RORG >0000
         DATA RSTWP      ; Reset Level / Primary interrupt
         DATA RSTPC
-        DATA LV1WP      ; Interrupt Level 1 interrupt
-        DATA LV1PC
-        DATA TAPWP      ; Tape drive interrupt
-        DATA TAPPC
+        DATA UNUSWP     ; Interrupt level 1 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Tape drive interrupt (unused)
+        DATA UNUSPC
         DATA MX0WP      ; MUX 0 UART interrupt
         DATA MX0PC
         DATA MX1WP      ; MUX 1 UART interrupt
         DATA MX1PC
-        DATA TIMWP      ; Timer Based interrupt
+        DATA TIMWP      ; Timer interrupt
         DATA TIMPC
-        DATA LV6WP      ; Interrupt Level 6 interrupt
-        DATA LV6PC
-        DATA LV7WP      ; Interrupt Level 7 interrupt
-        DATA LV7PC
+        DATA UNUSWP     ; Interrupt level 6 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Interrupt level 7 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Interrupt level 8 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Interrupt level 9 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Interrupt level 10 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Interrupt level 11 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Interrupt level 12 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Interrupt level 13 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Interrupt level 14 interrupt (unused)
+        DATA UNUSPC
+        DATA UNUSWP     ; Interrupt level 15 interrupt (unused)
+        DATA UNUSPC
 *
 ********************************************************************************
 *                        Define the XOP vectors
 *
-* XOP0 yields control to the other task.  Use as follows:
+* XOP0 yields control to the other task.  Use as follows with any source:
 *
-*       XOP R11, 0
+*       XOP src, 0
+*
+* XOP1 is intended to be used as a breakpoint instruction in memory monitors.
 *
 ********************************************************************************
 *
         RORG >0040
-        DATA RSTWP
+        DATA RSTWP      ; XOP0 - Yield to the other task.
         DATA YIELD
+        DATA RSTWP      ; XOP1 - Breakpoint.
+        DATA BRKPT
 *
 ********************************************************************************
 *       Defined entry points to access BIOS features from user programs
 *
 * These entry points are accessed from user code with the "BL" instruction.
-* For example, "BL @>0080" will output the character in the high byte of R0
+* For example, "BL @0080" will output the character in the high byte of R1
 * to the terminal associated with the current task (MUX 0 UART or MUX 1 UART).
 *
 * BIOS routines assign the workspace registers as follows:
 *
-*       R0-R9   General purpose
+*       R0-R3   General purpose, may be destroyed by the subroutine
+*       R4-R9   General purpose, must be preserved by the subroutine
 *       R10     Stack pointer, grows downwards in memory
 *       R11     Link register for subroutine calls.  Must be saved on the
 *               stack if the subroutine calls other subroutines.
@@ -115,78 +136,92 @@ TUSER2  EQU 44          ; Task-specific user storage for high-level programs.
 *       R14     Saved PC for context switching
 *       R15     Saved ST for context switching
 *
-* BIOS routines may destroy R0 to R3 to perform their assigned task.
-* All other registers will be preserved.
-*
 * CHROUT (0080)
 *       Outputs the character in the high byte of R1 to the UART
 *       associated with the current task.
-* STROUT (0082)
+* STROUT (0084)
 *       Outputs the NUL-terminated string that is pointed to by R2 to the
 *       UART associated with the current task.
-* CHRIN (0084)
+* CHRIN (0088)
 *       Waits for an ASCII character from the UART associated with the
-*       current task.  The character is returned in the high byte of R1
-*       with the low byte set to FF.
-* CHRINT (0086)
-*       Waits for a character like CHRIN, but will time out after R2
-*       system ticks.  On timeout, R1 will be set to zero.  A timeout
-*       value of zero in R2 indicates to check for a character and
-*       return immediately (poll only).
-* CHRPOLL (0088)
+*       current task.  R2 is the timeout in system ticks.  The character is
+*       returned in the high byte of R1 with the low byte set to zero.
+*       FFFF is returned in R1 if a timeout occurs.  A value of zero in R2
+*       indicates to check for a character and return immediately.
+*       A value in R2 of FFFF indicates to wait indefinitely with no timeout.
+* CHRPOLL (008C)
 *       Sees if there is a character in the input buffer and returns it
 *       without removing it from the buffer.  The character is returned
-*       in the high byte of R1 with the low byte set to a non-zero value.
-*       If there is no character available, R1 is set to zero.
-* PRCHR (008A)
+*       in the high byte of R1 with the low byte set to zero.
+*       If there is no character available, R1 is set to FFFF.
+* PRCHR (0090)
 *       Prints the character in the high byte of R1 to the printer.
 *       Returns 0 in R1 if the character was sent or FFFF if the
 *       printer is out of paper.
-* ENDTASK (008C)
+* ENDTASK (0094)
 *       Ends the current task, unwinds the stack, and returns to START.
-* SYSTICK (008E)
+* SYSTICK (0098)
 *       Returns the value of the 16-bit system tick timer in R1.
 *       The system tick timer counts the number of timer interrupts
 *       that have occurred since system reset.  Wraps around every
 *       17 minutes or so, so timeouts should be less than that.
-* GETLN (0090)
-*       Gets a line of input from the UART associated with the current task,
-*       including line editing.  On entry, R1 should point at the buffer to
-*       fill with the line.  R2 should be the maximum number of characters
-*       to put in the buffer, including the terminating NUL.  On exit, R1
-*       will be non-zero for a new line, or zero if the BREAK key was pressed.
-* TASKID (0092)
+* DELAY (009C)
+*       Delay for R1 system ticks.
+* GETLN (00A0)
+*       Gets a line of input into the task specific line buffer from the UART
+*       associated with the current task.  The line will be NUL-terminated.
+*       On entry, R1 is the prompt character to display, or zero for no prompt.
+*       On exit, R1 will point to the task-specific line buffer or R1 will be
+*       set to zero if the BREAK key was pressed.  Maximum of 127 characters
+*       in a line, plus a NUL.
+* GETLNU (00A4)
+*       Same as GETLN but convert the line to upper case afterwards.
+*       Characters within double quotes are not converted to upper case.
+* TASKID (00A8)
 *       Returns the number of the current task (0 or 1) in R1.  This can
 *       be helpful when a task needs to allocate task-specific memory
 *       for multiple instances of the same code.
-* RANDOM (0094)
+* RANDOM (00AC)
 *       Generates a 32-bit random number for the current task.  The random
 *       number seed is incremented by UART input in the current task to
 *       provide some amount of randomness while waiting for input.  The
 *       random value is returned in R1 (high word) and R2 (low word).
 *       The high bits are more random than the low bits.
+* CRLF (00B0)
+*       Prints CRLF to the UART for the current task.
+* CTRLC (00B4)
+*       Prints "^C" and a CRLF to the UART for the current task.
+* PRBS (00B8)
+*       Prints backspace, space, backspace to erase the last character.
+* PRHEX (00BC)
+*       Prints the contents of R1 in hexadecimal to the UART for the
+*       current task.
 *
 ********************************************************************************
 *
             RORG >0080
 * Pre-defined BIOS entry points.
-CHROUT      DATA XCHROUT        ; 0080
-STROUT      DATA XSTROUT        ; 0082
-CHRIN       DATA XCHRIN         ; 0084
-CHRINT      DATA XCHRINT        ; 0086
-CHRPOLL     DATA XCHRPOLL       ; 0088
-PRCHR       DATA XPRCHR         ; 008A
-ENDTASK     DATA XENDTASK       ; 008C
-SYSTICK     DATA XSYSTICK       ; 008E
-GETLN       DATA XGETLN         ; 0090
-TASKID      DATA XTASKID        ; 0092
-RANDOM      DATA XRANDOM        ; 0094
+CHROUT      B @XCHROUT          ; 0080
+STROUT      B @XSTROUT          ; 0084
+CHRIN       B @XCHRIN           ; 0088
+CHRPOLL     B @XCHRPOLL         ; 008C
+PRCHR       B @XPRCHR           ; 0090
+ENDTASK     B @XENDTASK         ; 0094
+SYSTICK     B @XSYSTICK         ; 0098
+DELAY       B @XDELAY           ; 009C
+GETLN       B @XGETLN           ; 00A0
+GETLNU      B @XGETLNU          ; 00A4
+TASKID      B @XTASKID          ; 00A8
+RANDOM      B @XRANDOM          ; 00AC
+CRLF        B @XCRLF            ; 00B0
+CTRLC       B @XCTRLC           ; 00B4
+PRBS        B @XPRBS            ; 00B8
+PRHEX       B @XPRHEX           ; 00BC
 * Reserved BIOS entry points for future use.  Currently they do nothing.
-            DATA RESERV         ; 0096
-            DATA RESERV         ; 0098
-            DATA RESERV         ; 009A
-            DATA RESERV         ; 009C
-            DATA RESERV         ; 009E
+            B @RESERV           ; 00C0
+            B @RESERV           ; 00C4
+            B @RESERV           ; 00C8
+            B @RESERV           ; 00CC
 *
 RESERV      B *R11              ; Do nothing, just return.
 *
@@ -209,8 +244,8 @@ RSTDLY  DEC R0              ; daughter chips settle before we start
 * Clear the workspaces for all tasks and interrupts to zero at startup.
 *
         CLR R0
-        LI R1, TASK1+TASKSZ-LV1WP-2
-RSTCLR  MOV R0, @LV1WP(R1)
+        LI R1, TASK1+TASKSZ-MX0WP-2
+RSTCLR  MOV R0, @MX0WP(R1)
         DECT R1
         JNC RSTCLR
 *
@@ -254,20 +289,40 @@ RSTCLR  MOV R0, @LV1WP(R1)
         LI R0, MX1POL
         MOV R0, @TASK1+TUARTP
 *
-* TODO: Detect cold vs warm start.
-        CLR R0              ; Set R0 in the new task to indicate if we
-        MOV R0, @TASK0      ; have a warm start (0) or cold start (FFFF).
-        MOV R0, @TASK1
-*
         CLR R0              ; Set R1 in the new task to the task identifier.
         MOV R0, @TASK0+2
         LI R0, 1
         MOV R0, @TASK1+2
-
+*
+* Detect cold vs warm start.  We expect to see the magic string "USAGI"
+* in the TIMWP workspace on a warm start.
+*
+        MOV @TIMWP+8, R0
+        CI R0, >5553        ; "US"
+        JNE COLDST
+        MOV @TIMWP+10, R0
+        CI R0, >4147        ; "AG"
+        JNE COLDST
+        MOV @TIMWP+12, R0
+        CI R0, >4900        ; "I" + NUL
+        JNE COLDST
+*
+        CLR R0              ; Set R0 to zero to indicate a warm start.
+GOSTRT  MOV R0, @TASK0
+        MOV R0, @TASK1
 *
 * Yield to task 0 which will set the whole ball in motion.
 *
         JMP YGO
+*
+COLDST  LI R0, >5553        ; "US"
+        MOV R0, @TIMWP+8
+        LI R0, >4147        ; "AG"
+        MOV R0, @TIMWP+10
+        LI R0, >4900        ; "I" + NUL
+        MOV R0, @TIMWP+12
+        LI R0, 1            ; Set R0 to 1 to indicate a cold start.
+        JMP GOSTRT
 *
 ********************************************************************************
 *           XOP0 - Yield control to the other task in the system
@@ -329,20 +384,22 @@ MX0DONE RTWP                ; Return from interrupt.
 *
 * Get the next character in the receive buffer of the MUX 0 UART.
 * The character is returned in the high byte of R1 with the
-* low byte set to a non-zero value.  Or R1 is set to zero to indicate
-* "no character available".  Destroys R2.
+* low byte set to zero.  Or R1 is set to FFFF to indicate
+* "no character available".  Destroys R3.
 *
-MX0RCV  INC @TIMWP+4        ; Increment the random seed for task 0.
+MX0RCV  INC @TASK0+TRANDL   ; Increment the random seed for task 0.
         MOV @MX0WP+6, R1    ; Does the buffer have characters?
         JEQ MX0NCH
-        MOV @MX0WP+4, R2    ; Get the receive buffer remove position.
-        MOVB @MX0BUF(R2),R1 ; Fetch the next character.
-        INC R2              ; Increment the receive buffer remove position.
-        ANDI R2, 15         ; Wrap it around to the start.
-        MOV R2, @MX0WP+4    ; Write the position back to memory.
+        MOV @MX0WP+4, R3    ; Get the receive buffer remove position.
+        MOVB @MX0BUF(R3),R1 ; Fetch the next character.
+        INC R3              ; Increment the receive buffer remove position.
+        ANDI R3, 15         ; Wrap it around to the start.
+        MOV R3, @MX0WP+4    ; Write the position back to memory.
         DEC @MX0WP+6        ; One less character in the buffer.
-        ORI R1, >00FF       ; Set the low byte of R1 to non-zero.
-MX0NCH  B *R11              ; Return to the caller.
+        ANDI R1, >FF00      ; Set the low byte of R1 to zero.
+        B *R11              ; Return to the caller.
+MX0NCH  SETO R1             ; Set R1 to FFFF to mean "no character".
+        B *R11              ; Return to the caller.
 *
 * Send a character via the MUX 0 UART.  The character is in the
 * high byte of R1.  Destroys R0.  Will yield if the UART is not ready.
@@ -355,17 +412,17 @@ MX0SND  MOV @M0STAT, R0     ; Do we have a character available?
         B *R11              ; Return to the caller.
 *
 * Poll for a character via the MUX 0 UART.  If a character is available,
-* then return it in the high byte of R1 with the low byte non-zero.
-* Otherwise zero in R1 if there is no character available.  The character
+* then return it in the high byte of R1 with the low byte set to zero.
+* Otherwise FFFF in R1 if there is no character available.  The character
 * is not removed from the receive buffer.
 *
-MX0POL  INC @TIMWP+4        ; Increment the random seed for task 0.
+MX0POL  INC @TASK0+TRANDL   ; Increment the random seed for task 0.
         MOV @MX0WP+6, R1    ; Does the buffer have characters?
-        JEQ MX0NPOL
+        JEQ MX0NCH
         MOV @MX0WP+4, R2    ; Get the receive buffer remove position.
         MOVB @MX0BUF(R2),R1 ; Fetch the next character.
-        ORI R1, >00FF       ; Set the low byte of R1 to non-zero.
-MX0NPOL B *R11              ; Return to the caller.
+        ANDI R1, >FF00      ; Set the low byte of R1 to zero.
+        B *R11              ; Return to the caller.
 *
 ********************************************************************************
 *                          MUX 1 UART handling
@@ -385,20 +442,22 @@ MX1DONE RTWP                ; Return from interrupt.
 *
 * Get the next character in the receive buffer of the MUX 1 UART.
 * The character is returned in the high byte of R1 with the
-* low byte set to a non-zero value.  Or R1 is set to zero to indicate
-* "no character available".  Destroys R2.
+* low byte set to zero.  Or R1 is set to FFFF to indicate
+* "no character available".  Destroys R3.
 *
-MX1RCV  INC @TIMWP+8        ; Increment the random seed for task 1.
+MX1RCV  INC @TASK1+TRANDL   ; Increment the random seed for task 1.
         MOV @MX1WP+6, R1    ; Does the buffer have characters?
         JEQ MX1NCH
-        MOV @MX1WP+4, R2    ; Get the receive buffer remove position.
-        MOVB @MX1BUF(R1),R1 ; Fetch the next character.
-        INC R2              ; Increment the receive buffer remove position.
-        ANDI R2, 15         ; Wrap it around to the start.
-        MOV R2, @MX1WP+4    ; Write the position back to memory.
+        MOV @MX1WP+4, R3    ; Get the receive buffer remove position.
+        MOVB @MX1BUF(R3),R1 ; Fetch the next character.
+        INC R3              ; Increment the receive buffer remove position.
+        ANDI R3, 15         ; Wrap it around to the start.
+        MOV R3, @MX1WP+4    ; Write the position back to memory.
         DEC @MX1WP+6        ; One less character in the buffer.
-        ORI R1, >00FF       ; Set the low byte of R1 to non-zero.
-MX1NCH  B *R11              ; Return to the caller.
+        ANDI R1, >FF00      ; Set the low byte of R1 to zero.
+        B *R11              ; Return to the caller.
+MX1NCH  SETO R1             ; Set R1 to FFFF to mean "no character".
+        B *R11              ; Return to the caller.
 *
 * Send a character via the MUX 1 UART.  The character is in the
 * high byte of R1.  Destroys R0.  Will yield if the UART is not ready.
@@ -411,17 +470,17 @@ MX1SND  MOV @M1STAT, R0     ; Do we have a character available?
         B *R11              ; Return to the caller.
 *
 * Poll for a character via the MUX 1 UART.  If a character is available,
-* then return it in the high byte of R1 with the low byte non-zero.
-* Otherwise zero in R1 if there is no character available.  The character
+* then return it in the high byte of R1 with the low byte set to zero.
+* Otherwise FFFF in R1 if there is no character available.  The character
 * is not removed from the receive buffer.
 *
-MX1POL  INC @TIMWP+4        ; Increment the random seed for task 1.
+MX1POL  INC @TASK1+TRANDL   ; Increment the random seed for task 1.
         MOV @MX1WP+6, R1    ; Does the buffer have characters?
-        JEQ MX1NPOL
+        JEQ MX1NCH
         MOV @MX1WP+4, R2    ; Get the receive buffer remove position.
         MOVB @MX1BUF(R2),R1 ; Fetch the next character.
-        ORI R1, >00FF       ; Set the low byte of R1 to non-zero.
-MX1NPOL B *R11              ; Return to the caller.
+        ANDI R1, >FF00      ; Set the low byte of R1 to zero.
+        B *R11              ; Return to the caller.
 *
 ********************************************************************************
 *                        Timer interrupt handling
@@ -435,6 +494,199 @@ XSYSTICK
         MOV @TIMWP+2, R1    ; Read the R1 value out of the TIMWP workspace.
         B *R11              ; Return to the caller.
 *
+XDELAY  MOV @TIMWP+2, R2    ; Get the base time into R2.
+DLYLP   XOP R11, 0          ; Yield to the other task while waiting.
+        MOV @TIMWP+2, R3    ; How much time has elapsed so far?
+        S R2, R3
+        C R1, R3            ; Has the timeout expired?
+        JH DLYLP            ; If not, go around again.
+        B *R11
+*
+********************************************************************************
+*                            Unused interrupts
+********************************************************************************
+*
+UNUSPC  RTWP
+*
+********************************************************************************
+*                          Character I/O routines
+********************************************************************************
+*
+* Output the character in the high byte of R1 to the current task's UART.
+*
+XCHROUT STWP R3             ; Which task are we running as?
+        MOV @TUARTO(R3), R3 ; Jump to either MX0SND or MX1SND.
+        B *R3
+*
+* Output a string pointed to by R2 to the current task's UART.
+*
+XSTROUT DECT R10            ; Save R11 on the stack.
+        MOV R11, *R10
+        STWP R3             ; Which task are we running as?
+        MOV @TUARTO(R3), R3 ; Get the address of either MX0SND or MX1SND.
+STRLP   MOVB *R2+, R1       ; Get the next byte from the string.
+        ANDI R1, >FF00      ; If the byte is zero, we are done.
+        JEQ STRDONE
+        BL *R3              ; Output the character.
+        JMP STRLP           ; Back around for the next character.
+STRDONE MOV *R10+, R11      ; Restore R11 from the stack and return.
+        B *R11
+*
+* Wait for a character to become available on the current task's UART and
+* return it in the high byte of R1.  The timeout is in R2.  R1 will be
+* set to FFFF on timeout.
+*
+XCHRIN  DECT R10            ; Save R11, R4, and R5 on the stack.
+        MOV R11, *R10
+        DECT R10
+        MOV R4, *R10
+        DECT R10
+        MOV R5, *R10
+        STWP R5             ; Which task are we running as?
+        MOV @TUARTI(R5), R5 ; Get the address of either MX0RCV or MX1RCV.
+        MOV @TIMWP+2, R4    ; R4 is the start of the timeout period.
+CHRILP  XOP R11, 0          ; Let the other task run for a bit.
+        BL *R5              ; Try to get a character.
+        CI R1, >FFFF        ; If not FFFF, then we have a character.
+        JNE CHRGOT
+        CI R2, 0            ; Timeout of 0 means check and return immediately.
+        JEQ CHRNGOT
+        CI R2, >FFFF        ; Timeout of FFFF means loop indefinitely.
+        JEQ CHRILP
+        MOV @TIMWP+2, R1    ; Check the timeout.
+        S R4, R1
+        C R2, R1            ; Has the timeout expired?
+        JH CHRILP
+CHRNGOT SETO R1             ; Set R1 to FFFF on timeout.
+CHRGOT  MOV *R10+, R5       ; Restore R5, R4, and R11 from the stack and return.
+        MOV *R10+, R4
+        MOV *R10+, R11
+        B *R11
+*
+* Sees if there is a character in the input buffer and returns it
+* without removing it from the buffer.  The character is returned
+* in the high byte of R1 with the low byte set to zero.  If there
+* is no character available, R1 is set to FFFF.
+*
+XCHRPOLL
+        STWP R3             ; Which task are we running as?
+        MOV @TUARTP(R3), R3 ; Jump to either MX0POL or MX1POL.
+        B *R3
+*
+********************************************************************************
+*                             Printer support
+********************************************************************************
+*
+* Prints the character in the high byte of R1 to the printer.  Returns 0 in
+* R1 if the character was sent or FFFF if the printer is out of paper.
+*
+XPRCHR  ; TODO
+        CLR R1
+        B *R11
+*
+********************************************************************************
+*                          Line input and editing
+********************************************************************************
+*
+* Gets a line of input into the task specific line buffer from the UART
+* associated with the current task.  The line will be NUL-terminated.
+* On entry, R1 is the prompt character to display, or zero for no prompt.
+*
+* On exit, R1 will point to the task-specific line buffer or R1 will be
+* set to zero if the BREAK key was pressed.  Maximum of 127 characters
+* in a line, plus a NUL.
+*
+XGETLN  DECT R10            ; Save callee-saved registers on the stack.
+        MOV R11, *R10
+        DECT R10
+        MOV R4, *R10        ; R4 points to the start of the line buffer.
+        DECT R10
+        MOV R5, *R10        ; R5 points to the end of the line buffer - 1.
+        DECT R10
+        MOV R6, *R10        ; R6 points to the current line buffer position.
+*
+        STWP R4             ; Find the task-specific line buffer.
+        AI R4, TASKSZ
+        MOV R4, R6
+        MOV R4, R5
+        AI R5, 127
+*
+        CI R1, 0            ; If R1 is not zero, then print the prompt.
+        JEQ GLLOOP
+        BL @XCHROUT
+*
+GLLOOP  SETO R2             ; Timeout = FFFF, which means infinite.
+        BL @XCHRIN          ; Get the next character.
+        CI R1, >0800        ; Backspace or DEL?
+        JEQ GLBS
+        CI R1, >7F00
+        JEQ GLBS
+        CI R1, >0D00        ; CR or LF?
+        JEQ GLDONE
+        CI R1, >0A00
+        JEQ GLDONE
+        CI R1, >0300        ; CTRL-C?
+        JEQ GLBREAK
+        CI R1, >2000        ; Printable ASCII or a control character?
+        JL GLLOOP           ; Ignore all other control characters.
+*
+        C R6, R5            ; If the line is full, do nothing.
+        JEQ GLLOOP
+        MOVB R1, *R6+       ; Write the character to the line buffer
+        BL @XCHROUT         ; and echo the character.
+        JMP GLLOOP          ; Back for more!
+*
+GLBS    C R6, R4            ; Are we already at the start of the line?
+        JEQ GLLOOP          ; If we are, cannot backspace from here.
+        DEC R6              ; Move back one position in the line.
+        BL @XPRBS           ; Print BS-SP-BS to erase the last character.
+        JMP GLLOOP
+*
+GLDONE  BL @XCRLF           ; Print a CRLF at the end of the line.
+        CLR R0              ; NUL-terminate the line.
+        MOVB R0, *R6
+        MOV R4, R1          ; Point R1 to the start of the line buffer.
+GLRET   MOV *R10+, R6       ; Restore registers from the stack and return.
+        MOV *R10+, R5
+        MOV *R10+, R4
+        MOV *R10+, R11
+        B *R11
+*
+GLBREAK BL @XCTRLC          ; Print ^C and a CRLF.
+        CLR R1              ; Clear the entire line.
+        MOVB R1, *R4
+        JMP GLRET           ; Return with R1 = zero to indicate BREAK.
+*
+* Gets a line of input and converts it to upper case.
+*
+XGETLNU DECT R10            ; Save R11 on the stack.
+        MOV R11, *R10
+        BL @XGETLN          ; Get the line.
+        CI R1, 0            ; Nothing further to do on a break.
+        JEQ GLUDONE
+        MOV R1, R2
+GLULP   MOVB *R2, R0        ; Are we at the end of the line?
+        JEQ GLUDONE
+        ANDI R0, >FF00
+        CI R0, >2200        ; Double quote?
+        JEQ GLUQUOT
+        CI R0, >6100        ; Lower case?
+        JL GLUNXT
+        CI R0, >7B00
+        JHE GLUNXT
+        ANDI R0, >5F00      ; Convert to upper case.
+GLUNXT  MOVB R0, *R2+
+        JMP GLULP
+GLUQUOT INC R2              ; Skip the quote.
+GLULP2  MOVB *R2+, R0       ; Search for the end of the quoted section.
+        JEQ GLUDONE
+        ANDI R0, >FF00
+        CI R0, >2200
+        JNE GLULP2
+        JMP GLULP
+GLUDONE MOV *R10+, R11      ; Restore R11 and return.
+        B *R11
+*
 ********************************************************************************
 *                         Random number generation
 ********************************************************************************
@@ -442,7 +694,7 @@ XSYSTICK
 * Generates a random 32-bit number in R1 (high word) and R2 (low word).
 * The high bits are more random than the low bits.
 *
-* RNG constants from here for m = 2^32:
+* RNG constants for m = 2^32 from this document:
 * https://www.ams.org/journals/mcom/1999-68-225/S0025-5718-99-00996-5/S0025-5718-99-00996-5.pdf
 *
 *   seed = (a * seed + c) mod 2^32
@@ -476,76 +728,55 @@ RLIT2   DATA >4B05
 RLIT3   DATA 31415
 *
 ********************************************************************************
-*                            Unused interrupts
+*                           Utility subroutines
 ********************************************************************************
 *
-LV1PC
-TAPPC
-LV6PC
-LV7PC   RTWP
+* Prints CRLF.
 *
-********************************************************************************
-*                          Character I/O routines
-********************************************************************************
+XCRLF   LI R2, MCRLF
+        B @XSTROUT
 *
-* Output the character in the high byte of R1 to the current task's UART.
+* Prints "^C" and a CRLF.
 *
-XCHROUT STWP R3             ; Which task are we running as?
-        B @TUARTO(R3)       ; Jump to either MX0SND or MX1SND.
+XCTRLC  LI R2, MCTRLC
+        B @XSTROUT
 *
-* Output a string pointed to by R2 to the current task's UART.
+* Prints backspace, space, backspace.
 *
-XSTROUT DECT R10            ; Save R11 on the stack.
+XPRBS   LI R2, MBS
+        B @XSTROUT
+*
+MCTRLC  TEXT '^C'
+MCRLF   DATA >0D0A
+        DATA >0000
+MBS     DATA >0820
+        DATA >0800
+*
+* Prints R1 in hexadecimal.
+*
+XPRHEX  DECT R10            ; Save R11 and R1 on the stack.
         MOV R11, *R10
-        STWP R3             ; Which task are we running as?
-STRLP   MOVB *R2+, R1       ; Get the next byte from the string.
-        ANDI R1, >FF00      ; If the byte is zero, we are done.
-        JEQ STRDONE
-        BL @TUARTO(R3)      ; Write the character with either MX0SND or MX1SND.
-        JMP STRLP           ; Back around for the next character.
-STRDONE MOV *R10+, R11      ; Restore R11 from the stack and return.
-        B *R11
-*
-* Wait for a character to become available on the current task's UART and
-* return it in the high byte of R1.
-*
-XCHRIN  DECT R10            ; Save R11 on the stack.
-        MOV R11, *R10
-        STWP R3             ; Which task are we running as?
-CHRILP  BL @TUARTI(R3)      ; Try to get a character with MX0RCV or MX1RCV.
-        JNE CHRGOT          ; If non-zero, then we have a character.
-        XOP R11, 0          ; Yield to the other task while we are waiting.
-        JMP CHRILP          ; Try again.
-CHRGOT  MOV *R10+, R11      ; Restore R11 from the stack and return.
-        B *R11
-*
-XCHRINT JMP XCHRIN          ; TODO: Handle timeouts.
-*
-* Sees if there is a character in the input buffer and returns it
-* without removing it from the buffer.  The character is returned
-* in the high byte of R1 with the low byte set to a non-zero value.
-* If there is no character available, R1 is set to zero.
-*
-XCHRPOLL
-        STWP R3             ; Which task are we running as?
-        B @TUARTP(R3)       ; Jump to either MX0POL or MX1POL.
-*
-********************************************************************************
-*                             Printer support
-********************************************************************************
-*
-* Prints the character in the high byte of R1 to the printer.  Returns 0 in
-* R1 if the character was sent or FFFF if the printer is out of paper.
-*
-XPRCHR  ; TODO
-        B *R11
-*
-********************************************************************************
-*                          Line input and editing
-********************************************************************************
-*
-XGETLN  ; TODO
-        B *R11
+        DECT R10
+        MOV R1, *R10
+        SRL R1, 12          ; Print the first digit.
+        MOVB @HEXDIG(R1), R1
+        BL @CHROUT
+        MOV *R10, R1        ; Print the second digit.
+        SWPB R1
+        ANDI R1, >000F
+        MOVB @HEXDIG(R1), R1
+        BL @CHROUT
+        MOV *R10, R1        ; Print the third digit.
+        SRL R1, 4
+        ANDI R1, >000F
+        MOVB @HEXDIG(R1), R1
+        BL @CHROUT
+        MOV *R10+, R1       ; Print the fourth digit.
+        ANDI R1, >000F
+        MOVB @HEXDIG(R1), R1
+        MOV *R10+, R11
+        B @CHROUT
+HEXDIG  TEXT '0123456789ABCDEF'
 *
 ********************************************************************************
 *                           Ends the current task
@@ -554,7 +785,6 @@ XGETLN  ; TODO
 XENDTASK
         STWP R10            ; Unwind the stack.
         AI R10, TASKSZ
-        BL @TASKID          ; Get the task identifier into R1.
+        BL @XTASKID         ; Get the task identifier into R1.
         CLR R0              ; R0 clear to indicate a warm start.
-        B @XSTART           ; Jump back to START to restart the task.
-XSTART  DATA START
+        B @START            ; Jump back to START to restart the task.

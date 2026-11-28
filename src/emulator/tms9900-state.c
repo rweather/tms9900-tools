@@ -322,7 +322,7 @@ void tms9900_lower_interrupt(tms9900_state_t *state, unsigned level)
 
 void tms9900_handle_interrupts(tms9900_state_t *state)
 {
-    unsigned mask = state->WP & 0x000F;
+    unsigned mask = state->ST & 0x000F;
     unsigned level;
 
     /* If the skip flag is set, then we have just executed a BLWP or XOP

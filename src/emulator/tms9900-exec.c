@@ -356,6 +356,77 @@ static tms9900_word_t tms9900_get_shift_count
 }
 
 /**
+ * @brief Compares two words and sets the status bits accordingly.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] src The source word value.
+ * @param[in] dest The destination word value.
+ */
+static void tms9900_compare_words
+    (tms9900_state_t *state, tms9900_word_t src, tms9900_word_t dest)
+{
+    tms9900_word_t diff = dest - src;
+
+    /* Logical greater than */
+    if ((src & 0x8000) != 0 && (dest & 0x8000) == 0) {
+        SET_ST0(1);
+    } else if (((src ^ dest) & 0x8000) == 0 && (diff & 0x8000) != 0) {
+        SET_ST0(1);
+    } else {
+        SET_ST0(0);
+    }
+
+    /* Arithmetic greater than */
+    if ((src & 0x8000) == 0 && (dest & 0x8000) != 0) {
+        SET_ST1(1);
+    } else if (((src ^ dest) & 0x8000) == 0 && (diff & 0x8000) != 0) {
+        SET_ST1(1);
+    } else {
+        SET_ST1(0);
+    }
+
+    /* Equal */
+    SET_ST2(src == dest);
+}
+
+/**
+ * @brief Compares two bytes and sets the status bits accordingly.
+ *
+ * @param[in,out] state The state of the machine.
+ * @param[in] src The source byte value.
+ * @param[in] dest The destination byte value.
+ */
+static void tms9900_compare_bytes
+    (tms9900_state_t *state, tms9900_byte_t src, tms9900_byte_t dest)
+{
+    tms9900_byte_t diff = dest - src;
+
+    /* Logical greater than */
+    if ((src & 0x80) != 0 && (dest & 0x80) == 0) {
+        SET_ST0(1);
+    } else if (((src ^ dest) & 0x80) == 0 && (diff & 0x80) != 0) {
+        SET_ST0(1);
+    } else {
+        SET_ST0(0);
+    }
+
+    /* Arithmetic greater than */
+    if ((src & 0x80) == 0 && (dest & 0x80) != 0) {
+        SET_ST1(1);
+    } else if (((src ^ dest) & 0x80) == 0 && (diff & 0x80) != 0) {
+        SET_ST1(1);
+    } else {
+        SET_ST1(0);
+    }
+
+    /* Equal */
+    SET_ST2(src == dest);
+
+    /* Parity */
+    SET_ST5(tms9900_parity[src]);
+}
+
+/**
  * @brief Executes a single instruction, optionally in a nested context.
  *
  * @param[in,out] state The state of the machine.
@@ -455,7 +526,7 @@ static void tms9900_exec_instruction
         CYCLE(14, 3);
         S_TS_READ();
         D_TD_READ();
-        SET_ST012(src_value - dest_value);
+        tms9900_compare_words(state, src_value, dest_value);
         break;
 
     case TMS_OP_CB:
@@ -463,7 +534,7 @@ static void tms9900_exec_instruction
         CYCLE(14, 3);
         S_TS_READ_B();
         D_TD_READ_B();
-        SET_ST0125(src_value - dest_value);
+        tms9900_compare_bytes(state, src_value, dest_value);
         break;
 
     case TMS_OP_A:
@@ -501,7 +572,7 @@ static void tms9900_exec_instruction
         D_TD_RESOLVE_B();
         dest_value = src_value;
         D_WRITE_B();
-        SET_ST012(dest_value);
+        SET_ST0125(dest_value);
         break;
 
     case TMS_OP_SOC:
@@ -924,7 +995,7 @@ static void tms9900_exec_instruction
         src_value = tms9900_read_word(state, src_addr);
         dest_value = tms9900_read_word(state, state->PC);
         state->PC += 2;
-        SET_ST012(src_value - dest_value);
+        tms9900_compare_words(state, src_value, dest_value);
         break;
 
     case TMS_OP_STWP:
