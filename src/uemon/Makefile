@@ -25,7 +25,7 @@ $(NAME).bin: $(NAME).asm $(DEPS)
 hellorld.bin: hellorld.asm
 	$(ASM990) -l hellorld.lst -o hellorld.obj hellorld.asm
 	$(LNK990) -a -o hellorld_tmp.obj hellorld.obj
-	dd if=hellorld_tmp.obj of=hellorld.bin bs=16 skip=1
+	dd if=hellorld_tmp.obj of=hellorld.bin bs=18 skip=1
 
 dump:
 	hexdump -C $(NAME).bin

@@ -1,5 +1,5 @@
         TITL 'HELLORLD'
-        RORG >1300
+        AORG >1300
 STROUT  EQU >0084           ; Address of STROUT routine in the BIOS.
 ENDTASK EQU >0094           ; Address of ENDTASK routine in the BIOS.
 EXAMPLE LI R2, STRING       ; Load the address of STRING into R2.
