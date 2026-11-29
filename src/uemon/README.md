@@ -8,8 +8,8 @@ API entry points starting at address $0080 allow user programs to
 access these facilities.
 
             RORG >1300
-    STROUT  EQU >0082
-    ENDTASK EQU >008A
+    STROUT  EQU >0084
+    ENDTASK EQU >0094
     EXAMPLE LI R2, STRING       ; Load the address of STRING into R2
             BL @STROUT          ; Call the STROUT routine in the BIOS
             B @ENDTASK          ; Jump to the ENDTASK routine in the BIOS
@@ -46,3 +46,10 @@ initialization is needed or not.  R1 will be set to the task identifier
 of either 0 or 1 to tell the user code which task was started.
 R10 will be set up to point to the default stack for the task.
 All other registers will be in an unknown state.
+
+## Hellorld!
+
+Type these commands into the machine monitor for the world's greatest program:
+
+    m1300 0202 130c 06a0 0084 0460 0094 4865 6c6c 6f72 6c64 210d 0a00
+    g1300

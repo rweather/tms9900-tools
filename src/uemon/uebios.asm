@@ -387,7 +387,7 @@ MX0DONE RTWP                ; Return from interrupt.
 * low byte set to zero.  Or R1 is set to FFFF to indicate
 * "no character available".  Destroys R3.
 *
-MX0RCV  INC @TASK0+TRANDL   ; Increment the random seed for task 0.
+MX0RCV  INC @TASK0+TRANDH   ; Increment the random seed for task 0.
         MOV @MX0WP+6, R1    ; Does the buffer have characters?
         JEQ MX0NCH
         MOV @MX0WP+4, R3    ; Get the receive buffer remove position.
@@ -416,7 +416,7 @@ MX0SND  MOV @M0STAT, R0     ; Do we have a character available?
 * Otherwise FFFF in R1 if there is no character available.  The character
 * is not removed from the receive buffer.
 *
-MX0POL  INC @TASK0+TRANDL   ; Increment the random seed for task 0.
+MX0POL  INC @TASK0+TRANDH   ; Increment the random seed for task 0.
         MOV @MX0WP+6, R1    ; Does the buffer have characters?
         JEQ MX0NCH
         MOV @MX0WP+4, R2    ; Get the receive buffer remove position.
@@ -445,7 +445,7 @@ MX1DONE RTWP                ; Return from interrupt.
 * low byte set to zero.  Or R1 is set to FFFF to indicate
 * "no character available".  Destroys R3.
 *
-MX1RCV  INC @TASK1+TRANDL   ; Increment the random seed for task 1.
+MX1RCV  INC @TASK1+TRANDH   ; Increment the random seed for task 1.
         MOV @MX1WP+6, R1    ; Does the buffer have characters?
         JEQ MX1NCH
         MOV @MX1WP+4, R3    ; Get the receive buffer remove position.
@@ -474,7 +474,7 @@ MX1SND  MOV @M1STAT, R0     ; Do we have a character available?
 * Otherwise FFFF in R1 if there is no character available.  The character
 * is not removed from the receive buffer.
 *
-MX1POL  INC @TASK1+TRANDL   ; Increment the random seed for task 1.
+MX1POL  INC @TASK1+TRANDH   ; Increment the random seed for task 1.
         MOV @MX1WP+6, R1    ; Does the buffer have characters?
         JEQ MX1NCH
         MOV @MX1WP+4, R2    ; Get the receive buffer remove position.

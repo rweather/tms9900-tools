@@ -52,7 +52,7 @@
 #define MX1INTL 4           /* MUX 1 UART */
 #define TIMINTL 5           /* Timer interrupt */
 
-#define MAX_BUF 32
+#define MAX_BUF 256
 
 typedef struct
 {
