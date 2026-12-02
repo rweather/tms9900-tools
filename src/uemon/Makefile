@@ -7,7 +7,7 @@ SREC_CAT = srec_cat
 
 NAME = uemon
 TARGETS = $(NAME)_hi.bin $(NAME)_lo.bin hellorld.bin
-DEPS = uebios.asm
+DEPS = uebios.asm ueopcod.asm
 
 all: $(TARGETS)
 

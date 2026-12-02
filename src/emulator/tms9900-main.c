@@ -23,6 +23,7 @@
 #define _GNU_SOURCE
 #include "tms9900-state.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <getopt.h>
 #include <time.h>
@@ -78,6 +79,7 @@ static void io_write_word
     (tms9900_state_t *state, const tms9900_region_t *region,
      tms9900_address_t address, tms9900_word_t value);
 static void switch_terminals(void);
+static void dump_opcode_table(void);
 
 static tms9900_region_t const io_region = {
     .start = 0xF000,
@@ -121,11 +123,14 @@ int main(int argc, char *argv[])
     struct termios new_termios;
 
     /* Parse the command-line options */
-    while ((opt = getopt(argc, argv, "qv")) >= 0) {
+    while ((opt = getopt(argc, argv, "qvt")) >= 0) {
         if (opt == 'q') {
             quiet = 1;
         } else if (opt == 'v') {
             verbose = 1;
+        } else if (opt == 't') {
+            dump_opcode_table();
+            return 0;
         } else {
             usage(argv[0]);
             return 1;
@@ -380,4 +385,40 @@ static void switch_terminals(void)
         uart0.active = 1;
         uart1.active = 0;
     }
+}
+
+#define MAX_OPCODES 128 /* Actually 69, but leave some room just in case */
+
+static int opcode_compare(const void *e1, const void *e2)
+{
+    const tms9900_opcode_info_t *info1 = e1;
+    const tms9900_opcode_info_t *info2 = e2;
+    return ((int)(info2->opcode)) - info1->opcode;
+}
+
+/* Dump the opcode table in a form that can be used
+ * in the monitor's built-in disassembler */
+static void dump_opcode_table(void)
+{
+    tms9900_opcode_info_t sorted[MAX_OPCODES];
+    const tms9900_opcode_info_t *info;
+    char buf[16];
+    int count, index;
+    for (count = 0, info = tms9900_opcodes;
+            count < MAX_OPCODES && info->name; ++info) {
+        sorted[count++] = *info;
+    }
+    qsort(sorted, count, sizeof(sorted[0]), opcode_compare);
+    printf("OPTAB\n");
+    for (index = 0; index < count; ++index) {
+        info = &(sorted[index]);
+        snprintf(buf, sizeof(buf), "%s    ", info->name);
+        printf("    DATA >%04X ; %s\n    DATA >%04X\n    DATA >%02X%02X\n    DATA >%02X%02X\n",
+               info->opcode | info->operand_types,
+               info->name,
+               (~tms9900_get_opcode_mask(info->opcode)) & 0xFFFF,
+               buf[0], buf[1], buf[2], buf[3]);
+    }
+    printf("OPEND\n");
+    printf("    DATA >000F ; DATA\n    DATA >0000\n    DATA >4441\n    DATA >5441\n");
 }

@@ -92,8 +92,8 @@ tms9900_opcode_info_t const tms9900_opcodes[] = {
     {"ANDI",    TMS_OP_ANDI,    TMS_T_WI},
     {"ORI",     TMS_OP_ORI,     TMS_T_WI},
     {"CI",      TMS_OP_CI,      TMS_T_WI},
-    {"STWP",    TMS_OP_STWP,    TMS_T_WI},
-    {"STST",    TMS_OP_STST,    TMS_T_WI},
+    {"STWP",    TMS_OP_STWP,    TMS_T_W},
+    {"STST",    TMS_OP_STST,    TMS_T_W},
     {"LWPI",    TMS_OP_LWPI,    TMS_T_I},
     {"LIMI",    TMS_OP_LIMI,    TMS_T_I},
     {"IDLE",    TMS_OP_IDLE,    TMS_T_NONE},
@@ -119,6 +119,21 @@ uint16_t tms9900_extract_opcode(uint16_t insn)
         return insn & TMS_OP4_MASK;
     } else {
         return insn & TMS_OP5_MASK;
+    }
+}
+
+uint16_t tms9900_get_opcode_mask(uint16_t insn)
+{
+    if ((insn & TMS_OP1_MASK) >= 0x4000) {
+        return TMS_OP1_MASK;
+    } else if ((insn & TMS_OP2_MASK) >= 0x2000) {
+        return TMS_OP2_MASK;
+    } else if ((insn & TMS_OP3_MASK) >= 0x0800) {
+        return TMS_OP3_MASK;
+    } else if ((insn & TMS_OP4_MASK) >= 0x0400) {
+        return TMS_OP4_MASK;
+    } else {
+        return TMS_OP5_MASK;
     }
 }
 
@@ -266,6 +281,12 @@ unsigned tms9900_disassemble
         /* Immediate only */
         snprintf(buf, size, "%04X: %-4s >%04X", address, name, words[1]);
         ++num;
+        break;
+
+    case TMS_T_W:
+        /* Working register only */
+        snprintf(buf, size, "%04X: %-4s R%u", address, name,
+                 (words[0] & TMS_F_W));
         break;
 
     case TMS_T_NONE:

@@ -169,7 +169,8 @@ extern "C" {
 #define TMS_T_CW        5       /**< Count and workspace register */
 #define TMS_T_WI        6       /**< Workspace register and immediate */
 #define TMS_T_I         7       /**< Immediate only */
-#define TMS_T_NONE      8       /**< No operands */
+#define TMS_T_W         8       /**< Workspace register only */
+#define TMS_T_NONE      9       /**< No operands */
 
 /**
  * @brief Information about a TMS9900 opcode.
@@ -196,6 +197,15 @@ extern tms9900_opcode_info_t const tms9900_opcodes[];
  * bits masked off.
  */
 uint16_t tms9900_extract_opcode(uint16_t insn);
+
+/**
+ * @brief Gets the mask to use to extract the opcode from an instruction word.
+ *
+ * @param[in] insn The instruction word.
+ *
+ * @return The mask.
+ */
+uint16_t tms9900_get_opcode_mask(uint16_t insn);
 
 /**
  * @brief Finds the meta-information about the opcode in an instruction.

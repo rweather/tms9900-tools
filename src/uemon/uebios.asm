@@ -196,6 +196,9 @@ TUSER2  EQU 44          ; Task-specific user storage for high-level programs.
 * PRHEX (00BC)
 *       Prints the contents of R1 in hexadecimal to the UART for the
 *       current task.
+* PRDEC (00C0)
+*       Prints the contents of R1 in decimal to the UART for the
+*       current task.  If R2 is zero, then R1 is unsigned, otherwise signed.
 *
 ********************************************************************************
 *
@@ -217,8 +220,8 @@ CRLF        B @XCRLF            ; 00B0
 CTRLC       B @XCTRLC           ; 00B4
 PRBS        B @XPRBS            ; 00B8
 PRHEX       B @XPRHEX           ; 00BC
+PRDEC       B @XPRDEC           ; 00C0
 * Reserved BIOS entry points for future use.  Currently they do nothing.
-            B @RESERV           ; 00C0
             B @RESERV           ; 00C4
             B @RESERV           ; 00C8
             B @RESERV           ; 00CC
@@ -777,6 +780,69 @@ XPRHEX  DECT R10            ; Save R11 and R1 on the stack.
         MOV *R10+, R11
         B @CHROUT
 HEXDIG  TEXT '0123456789ABCDEF'
+*
+* Prints R1 in decimal.  If R2 is zero, then R1 is unsigned.
+* Otherwise the sign is determined from R1.
+*
+XPRDEC  DECT R10            ; Save R11 and R1 on the stack.
+        MOV R11, *R10
+        DECT R10
+        MOV R1, *R10
+        AI R10, >FFF6       ; Reserve 5 words on the stack as a buffer.
+        CI R2, 0            ; Is the value signed or unsigned?
+        JEQ PRDECU
+        CI R1, >8000
+        JL PRDECU
+        NEG R1              ; Value is negative, flip it to positive.
+        MOV R1, @R10(10)
+        LI R1, >2D00        ; Print the minus sign.
+        BL @XCHROUT
+PRDECU  MOV @10(R10), R1    ; Extract the digits using repeated division
+        CLR R0              ; by powers of 10.
+        DIV @VAL10K, R0
+        MOV R0, *R10
+        CLR R0
+        DIV @VAL1K, R0
+        MOV R0, @2(R10)
+        CLR R0
+        DIV @VAL100, R0
+        MOV R0, @4(R10)
+        CLR R0
+        DIV @VAL10, R0
+        MOV R0, @6(R10)
+        MOV R1, @8(R10)
+*
+        MOV *R10, R1        ; Strip leading zeroes and print remaining digits.
+        JNE PRDEC5
+        MOV @2(R10), R1
+        JNE PRDEC4
+        MOV @4(R10), R1
+        JNE PRDEC3
+        MOV @6(R10), R1
+        JNE PRDEC2
+        JMP PRDEC1
+*
+PRDEC5  MOV *R10, R1
+        BL @PRDIG
+PRDEC4  MOV @2(R10), R1
+        BL @PRDIG
+PRDEC3  MOV @4(R10), R1
+        BL @PRDIG
+PRDEC2  MOV @6(R10), R1
+        BL @PRDIG
+PRDEC1  MOV @8(R10), R1
+        BL @PRDIG
+*
+        AI R10, 12          ; Pop the stack frame and return to the caller.
+        MOV *R10+, R11
+        B *R11
+VAL10K  DATA 10000
+VAL1K   DATA 1000
+VAL100  DATA 100
+VAL10   DATA 10
+*
+PRDIG   MOVB @HEXDIG(R1), R1
+        B @XCHROUT
 *
 ********************************************************************************
 *                           Ends the current task
