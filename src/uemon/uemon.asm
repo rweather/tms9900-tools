@@ -391,6 +391,7 @@ TCWORK  BL @POPCODE         ; Print the opcode name.
         ANDI R1, >00F0      ; If it is zero, then use R0 as the bit count.
 TCBIT   JEQ BITR0
         SRA R1, 4
+        CLR R2
         BL @PRDEC           ; Print the literal bit count.
         B @DISEND
 BITR0   LI R2, MBITR0
