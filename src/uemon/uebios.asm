@@ -374,8 +374,8 @@ TASKIS1 LI R1, 1            ; Task 1 is currently running.
 ********************************************************************************
 *
 MX0PC   MOV @M0STAT, R0     ; Check the UART's receive status.
-        ANDI R0, >0200      ; Is the DR bit set?
-        JEQ MX0DONE         ; If it isn't set, then no byte ready.
+        ANDI R0, >0200      ; Is the DR signal raised?
+        JNE MX0DONE         ; If it isn't set, then no byte ready.
         MOV @M0RERD, R0     ; Read the received byte into R0.
         CI R3, 16           ; Is the buffer full?
         JEQ MX0DONE         ; If it is full, then simply drop the character.
@@ -383,7 +383,8 @@ MX0PC   MOV @M0STAT, R0     ; Check the UART's receive status.
         INC R1              ; Increment the add buffer position.
         ANDI R1, 15         ; Wrap it around to the start.
         INC R3              ; Increment the number of bytes in the buffer.
-MX0DONE RTWP                ; Return from interrupt.
+MX0DONE MOV R0, @M0RSET     ; Clear the interrupt as we have handled it.
+        RTWP                ; Return from interrupt.
 *
 * Get the next character in the receive buffer of the MUX 0 UART.
 * The character is returned in the high byte of R1 with the
@@ -409,8 +410,8 @@ MX0NCH  SETO R1             ; Set R1 to FFFF to mean "no character".
 *
 MX0YLD  XOP R11, 0          ; Yield control to the other task.
 MX0SND  MOV @M0STAT, R0     ; Do we have a character available?
-        ANDI R0, >0100      ; Check the THRE bit in the UART status.
-        JEQ MX0YLD          ; Loop back around until we can send.
+        ANDI R0, >0100      ; Check the THRE signal in the UART status.
+        JNE MX0YLD          ; Loop back around until we can send.
         MOV R1, @M0THLO     ; Send the character.
         B *R11              ; Return to the caller.
 *
@@ -432,8 +433,8 @@ MX0POL  INC @TASK0+TRANDH   ; Increment the random seed for task 0.
 ********************************************************************************
 *
 MX1PC   MOV @M1STAT, R0     ; Check the UART's receive status.
-        ANDI R0, >0200      ; Is the DR bit set?
-        JEQ MX1DONE         ; If it isn't set, then no byte ready.
+        ANDI R0, >0200      ; Is the DR signal raised?
+        JNE MX1DONE         ; If it isn't set, then no byte ready.
         MOV @M1RERD, R0     ; Read the received byte into R0.
         CI R3, 16           ; Is the buffer full?
         JEQ MX1DONE         ; If it is full, then simply drop the character.
@@ -441,7 +442,8 @@ MX1PC   MOV @M1STAT, R0     ; Check the UART's receive status.
         INC R1              ; Increment the add buffer position.
         ANDI R1, 15         ; Wrap it around to the start.
         INC R3              ; Increment the number of bytes in the buffer.
-MX1DONE RTWP                ; Return from interrupt.
+MX1DONE MOV R0, @M1RSET     ; Clear the interrupt as we have handled it.
+        RTWP                ; Return from interrupt.
 *
 * Get the next character in the receive buffer of the MUX 1 UART.
 * The character is returned in the high byte of R1 with the
@@ -467,8 +469,8 @@ MX1NCH  SETO R1             ; Set R1 to FFFF to mean "no character".
 *
 MX1YLD  XOP R11, 0          ; Yield control to the other task.
 MX1SND  MOV @M1STAT, R0     ; Do we have a character available?
-        ANDI R0, >0100      ; Check the THRE bit in the UART status.
-        JEQ MX1YLD          ; Loop back around until we can send.
+        ANDI R0, >0100      ; Check the THRE signal in the UART status.
+        JNE MX1YLD          ; Loop back around until we can send.
         MOV R1, @M1THLO     ; Send the character.
         B *R11              ; Return to the caller.
 *

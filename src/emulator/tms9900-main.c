@@ -285,57 +285,43 @@ static tms9900_word_t io_read_word
     (tms9900_state_t *state, const tms9900_region_t *region,
      tms9900_address_t address)
 {
+    (void)state;
     (void)region;
     switch (address) {
     case M0STAT:
         /* Status of the MUX 0 UART */
         if (uart0.rxlen) {
-            return 0x0300;  /* RX and TX both ready */
+            return ~0x0300; /* RX and TX both ready */
         } else {
-            return 0x0100;  /* TX ready only */
+            return ~0x0100; /* TX ready only */
         }
         break;
 
     case M0RERD:
-        /* Get the incoming MUX 0 UART byte and clear the RX interrupt */
+        /* Get the incoming MUX 0 UART byte */
         if (uart0.rxlen) {
             tms9900_word_t ch = ((tms9900_word_t)(uart0.rxbuf[0])) << 8;
             --(uart0.rxlen);
             memmove(uart0.rxbuf, uart0.rxbuf + 1, uart0.rxlen);
-            if (uart0.rxlen) {
-                /* There are still bytes available, so keep the interrupt up */
-                tms9900_raise_interrupt(state, MX0INTL);
-            } else {
-                tms9900_lower_interrupt(state, MX0INTL);
-            }
             return ch;
-        } else {
-            tms9900_lower_interrupt(state, MX0INTL);
         }
         break;
 
     case M1STAT:
         /* Status of the MUX 1 UART */
         if (uart1.rxlen) {
-            return 0x0300;  /* RX and TX both ready */
+            return ~0x0300; /* RX and TX both ready */
         } else {
-            return 0x0100;  /* TX ready only */
+            return ~0x0100; /* TX ready only */
         }
         break;
 
     case M1RERD:
-        /* Get the incoming MUX 1 UART byte and clear the RX interrupt */
-        tms9900_lower_interrupt(state, MX1INTL);
+        /* Get the incoming MUX 1 UART byte */
         if (uart1.rxlen) {
             tms9900_word_t ch = ((tms9900_word_t)(uart1.rxbuf[0])) << 8;
             --(uart1.rxlen);
             memmove(uart1.rxbuf, uart1.rxbuf + 1, uart1.rxlen);
-            if (uart1.rxlen) {
-                /* There are still bytes available, so keep the interrupt up */
-                tms9900_raise_interrupt(state, MX1INTL);
-            } else {
-                tms9900_lower_interrupt(state, MX1INTL);
-            }
             return ch;
         }
         break;
@@ -355,6 +341,19 @@ static void io_write_word
             putc((value >> 8) & 0xFF, stdout);
             fflush(stdout);
         }
+
+        /* Raise UART interrupt to simulate THRE after byte is transmitted */
+        tms9900_raise_interrupt(state, MX0INTL);
+        break;
+
+    case M0RSET:
+        /* Clear the TX and RX interrupt signals for the MUX 0 UART */
+        if (uart0.rxlen) {
+            /* There are still bytes available, so keep the interrupt up */
+            tms9900_raise_interrupt(state, MX0INTL);
+        } else {
+            tms9900_lower_interrupt(state, MX0INTL);
+        }
         break;
 
     case M1THLO:
@@ -362,6 +361,19 @@ static void io_write_word
         if (uart1.active) {
             putc((value >> 8) & 0xFF, stdout);
             fflush(stdout);
+        }
+
+        /* Raise UART interrupt to simulate THRE after byte is transmitted */
+        tms9900_raise_interrupt(state, MX1INTL);
+        break;
+
+    case M1RSET:
+        /* Clear the TX and RX interrupt signals for the MUX 1 UART */
+        if (uart1.rxlen) {
+            /* There are still bytes available, so keep the interrupt up */
+            tms9900_raise_interrupt(state, MX1INTL);
+        } else {
+            tms9900_lower_interrupt(state, MX1INTL);
         }
         break;
 
